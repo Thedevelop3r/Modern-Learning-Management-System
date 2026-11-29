@@ -5,6 +5,10 @@ title: Local development stack
 
 # Local development stack
 
+:::tip
+Something not starting? See [Troubleshooting the local stack](./troubleshooting).
+:::
+
 ```sh
 cp infra/docker/.env.example infra/docker/.env
 docker compose -f infra/docker/compose.yaml --env-file infra/docker/.env up -d

@@ -365,6 +365,8 @@ docker compose config --quiet
 
 ## 8. Troubleshooting
 
+The [troubleshooting page](../docs-site/deployment-docs/troubleshooting.md) on the documentation site goes further: ports in use, Docker memory, failed migrations, missing email and resetting all data.
+
 | Problem | Fix |
 |---|---|
 | `migration … was previously applied but has been modified` | Your local database was migrated from files with different line endings. Re-create it with `docker compose down -v` (this deletes local data). `.gitattributes` keeps `.sql` files on LF so this doesn't recur. |
