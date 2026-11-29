@@ -1,0 +1,8 @@
+# sqlx checksums each migration's raw bytes, so a .sql file checked out with
+# CRLF (Git for Windows' core.autocrlf=true default) is a different migration
+# from the same file checked out with LF on Linux or macOS: a database migrated
+# from one checkout then refuses the other ("migration ... was previously
+# applied but has been modified"). Shell scripts break under bash with CRLF
+# too. Pin both to LF on every platform.
+*.sql text eol=lf
+*.sh  text eol=lf
