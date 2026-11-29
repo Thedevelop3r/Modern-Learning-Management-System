@@ -1,0 +1,16 @@
+# Applies to every Dockerfile built with the repo root as context
+# (infra/docker/frontend.Dockerfile, infra/docker/backend.Dockerfile).
+# Without this, `COPY web/ .` / `COPY backend/ .` pick up whatever a
+# contributor happens to have on disk — a locally installed node_modules
+# (wrong platform/libc for the build image), build caches, and .env.local
+# — making the image non-reproducible and liable to ship broken native
+# bindings or a dev's local env values baked in as if they were build args.
+
+.git
+**/node_modules
+**/.next
+**/target
+**/.env
+**/.env.*
+!**/.env.example
+**/*.log
