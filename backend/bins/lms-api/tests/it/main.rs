@@ -1,0 +1,63 @@
+//! Every lms-api integration test, built as one binary: one link instead of
+//! one per file, and one set of shared containers for the whole run (see
+//! `common`). Each module was its own `tests/*.rs` file before.
+
+mod common;
+
+mod academics;
+mod administration;
+mod admission_portal;
+mod admissions;
+mod analytics;
+mod announcements;
+mod applications;
+mod at_risk;
+mod calculation;
+mod calendar_feed;
+mod certificates;
+mod chat;
+mod checkin;
+mod class_reminders;
+mod coursework;
+mod credentials_delivery;
+mod custom_domains;
+mod custom_fields;
+mod domain_cache_invalidation;
+mod enrollment_and_content;
+mod exams;
+mod fake_mail;
+mod finance;
+mod grade_change_requests;
+mod grading;
+mod group_chat;
+mod guardian_portal;
+mod jobs;
+mod leave_requests;
+mod lesson_completion;
+mod library;
+mod live_session_extras;
+mod live_sessions;
+mod lms_mail;
+mod login_throttling;
+mod mail_domains;
+mod meetings;
+mod message_reports;
+mod notes;
+mod notification_preferences;
+mod notifications;
+mod organization;
+mod pgbouncer_pooling;
+mod platform_admin;
+mod promotion;
+mod quizzes;
+mod report_cards;
+mod results_workflow;
+mod rubrics;
+mod sessions;
+mod signup_verification;
+mod staff_attendance;
+mod staff_import;
+mod student_import;
+mod tenancy_flow;
+mod tenant_cache_invalidation;
+mod two_factor;

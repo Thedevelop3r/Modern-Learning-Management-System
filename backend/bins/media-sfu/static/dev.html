@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SFU dev room</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 16px; }
+  form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 12px; }
+  label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
+  input, select, button { font: inherit; padding: 6px 8px; }
+  #tiles { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+  figure { margin: 0; position: relative; background: #111; border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; }
+  figure.speaking { outline: 3px solid #4caf50; outline-offset: -3px; }
+  figure.video-paused video { visibility: hidden; }
+  figure.video-paused::after { content: 'Video paused'; position: absolute; inset: 0; display: grid; place-items: center; color: #ddd; }
+  video { width: 100%; height: 100%; object-fit: cover; }
+  figcaption { position: absolute; left: 8px; bottom: 6px; color: #fff; font-size: 12px; text-shadow: 0 1px 2px #000; }
+  #log { font: 12px ui-monospace, monospace; white-space: pre-wrap; max-height: 30vh; overflow: auto; margin-top: 12px; }
+</style>
+</head>
+<body>
+<h1>SFU dev room</h1>
+<p>Local-only test page for the live-class spike. Open it in several tabs; a host or speaker publishes camera and microphone with three simulcast layers.</p>
+<form id="join-form">
+  <label>Room <input id="room" value="dev-room" required pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?"></label>
+  <label>Name <input id="name" value="Tester" required></label>
+  <label>Role
+    <select id="role">
+      <option value="host">host</option>
+      <option value="speaker">speaker</option>
+      <option value="viewer" selected>viewer</option>
+    </select>
+  </label>
+  <label>Receive layer
+    <select id="layer">
+      <option value="high">high</option>
+      <option value="medium">medium</option>
+      <option value="low">low</option>
+    </select>
+  </label>
+  <button id="join" type="submit">Join</button>
+  <button id="leave" type="button" disabled>Leave</button>
+</form>
+<div id="tiles"></div>
+<div id="log"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+let ws = null, publisher = null, subscriber = null, localStream = null;
+let queue = Promise.resolve();
+const tiles = new Map();
+const names = new Map();
+
+function log(...parts) {
+  const line = `${new Date().toLocaleTimeString()} ${parts.join(' ')}\n`;
+  $('log').textContent = line + $('log').textContent;
+}
+
+function send(message) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+}
+
+function tile(id, label) {
+  let entry = tiles.get(id);
+  if (!entry) {
+    const figure = document.createElement('figure');
+    const video = document.createElement('video');
+    video.autoplay = true;
+    video.playsInline = true;
+    const caption = document.createElement('figcaption');
+    figure.append(video, caption);
+    $('tiles').append(figure);
+    entry = { figure, video, caption, stream: new MediaStream() };
+    video.srcObject = entry.stream;
+    tiles.set(id, entry);
+  }
+  entry.caption.textContent = label;
+  return entry;
+}
+
+function removeTile(id) {
+  const entry = tiles.get(id);
+  if (entry) { entry.figure.remove(); tiles.delete(id); }
+}
+
+async function join(event) {
+  event.preventDefault();
+  const role = $('role').value;
+  const response = await fetch('/dev/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ room: $('room').value, name: $('name').value, role }),
+  });
+  if (!response.ok) { log('token request failed:', response.status, await response.text()); return; }
+  const { token } = await response.json();
+
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${scheme}://${location.host}/v1/signal`);
+  ws.onopen = () => send({ type: 'join', token });
+  ws.onmessage = (e) => {
+    const message = JSON.parse(e.data);
+    queue = queue.then(() => handle(message, role)).catch((err) => log('error:', err));
+  };
+  ws.onclose = () => { log('signalling closed'); cleanup(); };
+  $('join').disabled = true;
+  $('leave').disabled = false;
+}
+
+async function handle(message, role) {
+  switch (message.type) {
+    case 'joined':
+      log(`joined as participant ${message.participant_id} (${message.role}); ${message.participants.length} others here`);
+      message.participants.forEach((p) => names.set(String(p.participant_id), p.display_name));
+      send({ type: 'set_video_layer', layer: $('layer').value });
+      if (role === 'host' || role === 'speaker') await publish();
+      break;
+    case 'publish_answer':
+      await publisher.setRemoteDescription({ type: 'answer', sdp: message.sdp });
+      break;
+    case 'subscribe_offer':
+      await subscribe(message);
+      break;
+    case 'participant_joined':
+      names.set(String(message.participant.participant_id), message.participant.display_name);
+      log(`${message.participant.display_name} joined`);
+      break;
+    case 'participant_left':
+      log(`participant ${message.participant_id} left`);
+      removeTile(String(message.participant_id));
+      break;
+    case 'track_published':
+      log(`track ${message.track.track_id} (${message.track.kind}) published`);
+      break;
+    case 'track_unpublished':
+      log(`track ${message.track_id} unpublished`);
+      break;
+    case 'active_speakers': {
+      const speaking = new Set(message.participant_ids.map(String));
+      tiles.forEach((entry, id) => entry.figure.classList.toggle('speaking', speaking.has(id)));
+      break;
+    }
+    case 'video_paused':
+    case 'video_resumed': {
+      // Track ids are {participant_id}-{mid}; tiles are keyed by participant.
+      const entry = tiles.get(message.track_id.split('-')[0]);
+      if (entry) entry.figure.classList.toggle('video-paused', message.type === 'video_paused');
+      log(`${message.type.replace('_', ' ')}: ${message.track_id}`);
+      break;
+    }
+    case 'hand_raised':
+      log(`${names.get(String(message.participant_id)) ?? message.participant_id} ${message.raised ? 'raised' : 'lowered'} a hand`);
+      break;
+    case 'role_changed':
+      log(`participant ${message.participant_id} is now ${message.role}`);
+      break;
+    case 'muted_by_host':
+      log(`host ${message.muted ? 'muted' : 'unmuted'} ${message.kind} of participant ${message.participant_id}`);
+      break;
+    case 'removed_by_host':
+      log('the host removed you from the room');
+      break;
+    case 'error':
+      log(`error ${message.code}: ${message.message}`);
+      break;
+  }
+}
+
+async function publish() {
+  localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { width: 1280, height: 720 } });
+  const self = tile('local', 'You');
+  self.video.muted = true;
+  localStream.getTracks().forEach((track) => self.stream.addTrack(track));
+
+  publisher = new RTCPeerConnection();
+  publisher.onconnectionstatechange = () => log('publisher', publisher.connectionState);
+  const [audio] = localStream.getAudioTracks();
+  const [video] = localStream.getVideoTracks();
+  if (audio) publisher.addTransceiver(audio, { direction: 'sendonly' });
+  if (video) {
+    publisher.addTransceiver(video, {
+      direction: 'sendonly',
+      sendEncodings: [
+        { rid: 'l', scaleResolutionDownBy: 4, maxBitrate: 150_000 },
+        { rid: 'm', scaleResolutionDownBy: 2, maxBitrate: 500_000 },
+        { rid: 'h', maxBitrate: 1_500_000 },
+      ],
+    });
+  }
+  await publisher.setLocalDescription(await publisher.createOffer());
+  send({ type: 'publish_offer', sdp: publisher.localDescription.sdp });
+}
+
+async function subscribe(message) {
+  if (!subscriber) {
+    subscriber = new RTCPeerConnection();
+    subscriber.onconnectionstatechange = () => log('subscriber', subscriber.connectionState);
+    subscriber.ontrack = (event) => {
+      // The SFU sets the stream id to the publishing participant.
+      const participant = event.streams[0]?.id ?? 'unknown';
+      const entry = tile(participant, names.get(participant) ?? `participant ${participant}`);
+      entry.stream.addTrack(event.track);
+      event.track.onended = () => entry.stream.removeTrack(event.track);
+    };
+  }
+  await subscriber.setRemoteDescription({ type: 'offer', sdp: message.sdp });
+  await subscriber.setLocalDescription(await subscriber.createAnswer());
+  send({ type: 'subscribe_answer', sdp: subscriber.localDescription.sdp });
+}
+
+function cleanup() {
+  publisher?.close();
+  subscriber?.close();
+  localStream?.getTracks().forEach((track) => track.stop());
+  publisher = subscriber = localStream = ws = null;
+  [...tiles.keys()].forEach(removeTile);
+  $('join').disabled = false;
+  $('leave').disabled = true;
+}
+
+$('join-form').addEventListener('submit', (event) => join(event).catch((err) => log('join failed:', err)));
+$('leave').addEventListener('click', () => { send({ type: 'leave' }); ws?.close(); });
+$('layer').addEventListener('change', () => send({ type: 'set_video_layer', layer: $('layer').value }));
+
+setInterval(async () => {
+  if (!subscriber) return;
+  const stats = await subscriber.getStats();
+  const parts = [];
+  stats.forEach((report) => {
+    if (report.type === 'inbound-rtp' && report.kind === 'video' && report.frameWidth) {
+      parts.push(`${report.frameWidth}x${report.frameHeight}@${Math.round(report.framesPerSecond ?? 0)}`);
+    }
+  });
+  if (parts.length) document.title = `SFU dev room · ${parts.join(' ')}`;
+}, 2000);
+</script>
+</body>
+</html>

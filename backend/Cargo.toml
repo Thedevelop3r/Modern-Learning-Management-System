@@ -1,0 +1,95 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "bins/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# Internal crates
+mlms-auth = { path = "crates/auth" }
+mlms-config = { path = "crates/config" }
+mlms-core = { path = "crates/core" }
+mlms-domains = { path = "crates/domains" }
+mlms-fakemail = { path = "crates/fakemail" }
+mlms-db = { path = "crates/db" }
+mlms-http-common = { path = "crates/http-common" }
+mlms-idtemplate = { path = "crates/idtemplate" }
+mlms-jobs = { path = "crates/jobs" }
+mlms-lmsmail = { path = "crates/lmsmail" }
+mlms-live = { path = "crates/live" }
+mlms-mail = { path = "crates/mail" }
+mlms-notify = { path = "crates/notify" }
+mlms-push = { path = "crates/push" }
+mlms-rbac = { path = "crates/rbac" }
+mlms-secrets = { path = "crates/secrets" }
+mlms-storage = { path = "crates/storage" }
+mlms-telemetry = { path = "crates/telemetry" }
+mlms-tenancy = { path = "crates/tenancy" }
+platform-api = { path = "bins/platform-api" }
+provisioner = { path = "bins/provisioner" }
+workers = { path = "bins/workers" }
+
+# External crates
+anyhow = "1.0.104"
+argon2 = "0.6.0"
+async-nats = "0.44.0"
+aws-sdk-s3 = "1.146.1"
+axum = "0.8.9"
+base64 = "0.23.1"
+chacha20poly1305 = "0.11.0"
+csv = "1.4.0"
+evalexpr = "13.1.0"
+figment = { version = "0.10.19", features = ["env"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+hickory-resolver = { version = "0.26.3", default-features = false, features = ["system-config", "tokio"] }
+hmac = "0.13.0"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+jsonwebtoken = { version = "11.0.0", default-features = false, features = ["rust_crypto", "use_pem"] }
+lettre = { version = "0.11.23", default-features = false, features = ["builder", "hostname", "pool", "smtp-transport", "tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots"] }
+nix = { version = "0.31.3", default-features = false, features = ["net", "socket", "uio"] }
+printpdf = { version = "0.12.8", default-features = false, features = ["images", "png"] }
+reqwest = { version = "0.12.24", default-features = false, features = ["json", "http2", "rustls-tls"] }
+qrcode = "0.14.1"
+rand = "0.9.5"
+redis = { version = "0.28.0", default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
+rustybuzz = "0.20.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha1 = "0.11.0"
+sha2 = "0.11.0"
+socket2 = "0.6.5"
+sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "time", "json", "migrate", "macros"] }
+# aws-lc-rs is already in the tree via rustls; skip the example web server dependencies.
+str0m = { version = "0.23.1", default-features = false, features = ["aws-lc-rs"] }
+testcontainers-modules = { version = "0.15.0", features = ["postgres", "nats", "valkey", "http_wait"] }
+thiserror = "2.0.20"
+tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "sync"] }
+tokio-tungstenite = "0.29.0"
+tower = "0.5.3"
+tower-http = { version = "0.7.1", features = ["trace", "timeout", "request-id", "compression-gzip", "catch-panic", "cors", "util"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+ureq = "3.4.2"
+utoipa = { version = "5.5.0", features = ["axum_extras", "uuid"] }
+utoipa-axum = "0.2.0"
+uuid = { version = "1.26.1", features = ["v7", "serde"] }
+
+# CI's runner disk fills up building this many heavy e2e test binaries (each
+# statically linking aws-sdk-s3/sqlx/testcontainers) with full debug info —
+# ~500 MB per binary, `ld` then dies with a SIGBUS mid-link. Line tables are
+# enough for a test failure's backtrace; full debug info isn't needed here.
+[profile.test]
+debug = "line-tables-only"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"

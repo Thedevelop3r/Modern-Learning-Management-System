@@ -1,0 +1,24 @@
+[package]
+name = "mlms-mail"
+description = "Outgoing email for Modern LMS: SMTP, or an in-memory outbox for tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hmac.workspace = true
+lettre.workspace = true
+mlms-config.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,42 @@
+[package]
+name = "media-sfu"
+description = "Selective forwarding unit and signalling for live classes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "media-sfu"
+path = "src/main.rs"
+
+[[bin]]
+name = "sfu-bot"
+path = "src/bin/sfu-bot.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum = { workspace = true, features = ["ws"] }
+futures-util.workspace = true
+mlms-config.workspace = true
+mlms-core.workspace = true
+mlms-http-common.workspace = true
+mlms-live.workspace = true
+mlms-telemetry.workspace = true
+nix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+socket2.workspace = true
+str0m.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,62 @@
+[package]
+name = "lms-api"
+description = "Tenant-facing LMS API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+csv.workspace = true
+evalexpr.workspace = true
+image.workspace = true
+mlms-auth.workspace = true
+mlms-config.workspace = true
+mlms-core.workspace = true
+mlms-domains.workspace = true
+mlms-mail.workspace = true
+mlms-notify.workspace = true
+mlms-push.workspace = true
+mlms-db.workspace = true
+mlms-fakemail.workspace = true
+mlms-lmsmail.workspace = true
+mlms-http-common.workspace = true
+mlms-idtemplate.workspace = true
+mlms-jobs.workspace = true
+mlms-live.workspace = true
+mlms-rbac.workspace = true
+mlms-secrets.workspace = true
+mlms-storage.workspace = true
+mlms-telemetry.workspace = true
+mlms-tenancy.workspace = true
+printpdf.workspace = true
+qrcode.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+rustybuzz.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+platform-api.workspace = true
+provisioner.workspace = true
+serde_json.workspace = true
+testcontainers-modules.workspace = true
+tower = { workspace = true, features = ["util"] }
+ureq.workspace = true
+workers.workspace = true
+
+[lints]
+workspace = true

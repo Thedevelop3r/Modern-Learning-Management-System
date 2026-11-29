@@ -1,0 +1,24 @@
+[package]
+name = "mlms-auth"
+description = "Password hashing, tokens and two-factor codes for Modern LMS services"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+argon2.workspace = true
+base64.workspace = true
+hmac.workspace = true
+jsonwebtoken.workspace = true
+mlms-core.workspace = true
+rand.workspace = true
+serde.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

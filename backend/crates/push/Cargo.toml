@@ -1,0 +1,24 @@
+[package]
+name = "mlms-push"
+description = "Outgoing push notifications for Modern LMS: FCM/APNs, logged only when unconfigured, or an in-memory outbox for tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jsonwebtoken.workspace = true
+mlms-config.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+
+[lints]
+workspace = true

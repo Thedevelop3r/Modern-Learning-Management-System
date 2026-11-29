@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modern LMS — Platform Console</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9;
+    --panel: #ffffff;
+    --border: #e0e3e8;
+    --text: #1c2129;
+    --muted: #66707d;
+    --accent: #2f5bea;
+    --accent-text: #ffffff;
+    --danger: #c8371f;
+    --danger-bg: #fbeae7;
+    --ok-bg: #e8f5ea;
+    --ok-text: #1f7a34;
+    --warn-bg: #fdf3d9;
+    --warn-text: #8a6100;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c;
+      --panel: #1c2027;
+      --border: #2c313a;
+      --text: #e7e9ed;
+      --muted: #98a1ad;
+      --accent: #5b82f0;
+      --accent-text: #0c1220;
+      --danger: #ff7a63;
+      --danger-bg: #3a1f1a;
+      --ok-bg: #17301d;
+      --ok-text: #7fd694;
+      --warn-bg: #392f10;
+      --warn-text: #ecc257;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  button {
+    font: inherit;
+    cursor: pointer;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    padding: 6px 12px;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button.danger { color: var(--danger); }
+  button:disabled { opacity: .5; cursor: default; }
+  input, textarea, select {
+    font: inherit;
+    padding: 7px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    width: 100%;
+  }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  h1, h2, h3 { font-weight: 600; margin: 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  tr.clickable { cursor: pointer; }
+  tr.clickable:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; }
+  .badge.active { background: var(--ok-bg); color: var(--ok-text); }
+  .badge.suspended { background: var(--danger-bg); color: var(--danger); }
+  .badge.pending, .badge.provisioning, .badge.pending_verification { background: var(--warn-bg); color: var(--warn-text); }
+  .badge.failed, .badge.misconfigured { background: var(--danger-bg); color: var(--danger); }
+  .badge.verified { background: var(--ok-bg); color: var(--ok-text); }
+  #login-screen { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 16px; }
+  #login-card { width: 340px; max-width: 100%; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 28px; }
+  #app-shell { display: none; min-height: 100vh; }
+  #app-shell.visible { display: flex; }
+  #app-shell { flex-direction: column; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  header .who { color: var(--muted); font-size: 13px; }
+  nav { display: flex; gap: 4px; padding: 10px 20px 0; }
+  nav button { border: none; background: none; padding: 10px 14px; border-radius: 6px 6px 0 0; color: var(--muted); }
+  nav button.active { color: var(--text); background: var(--panel); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+  main { flex: 1; padding: 20px; max-width: 1100px; width: 100%; margin: 0 auto; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 13px; }
+  .banner.error { background: var(--danger-bg); color: var(--danger); }
+  .banner.warn { background: var(--warn-bg); color: var(--warn-text); }
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 10; }
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 22px; width: 380px; max-width: 100%; }
+  .modal .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .muted { color: var(--muted); }
+  .detail-grid { display: grid; grid-template-columns: 140px 1fr; gap: 6px 14px; font-size: 13px; }
+  .empty { color: var(--muted); padding: 24px 0; text-align: center; }
+  .temp-password { background: var(--warn-bg); color: var(--warn-text); border-radius: 8px; padding: 12px 14px; margin-top: 12px; font-size: 13px; }
+  .temp-password code { font-size: 14px; }
+  small.hint { display: block; color: var(--muted); margin-top: 4px; }
+</style>
+</head>
+<body>
+
+<div id="login-screen">
+  <div id="login-card">
+    <h1 style="margin-bottom:4px">Platform Console</h1>
+    <p class="muted" style="margin-top:2px">Sign in with your Modern LMS staff account.</p>
+    <div id="login-error"></div>
+    <form id="login-form">
+      <label for="login-email">Email</label>
+      <input id="login-email" type="email" autocomplete="username" required>
+      <label for="login-password">Password</label>
+      <input id="login-password" type="password" autocomplete="current-password" required>
+      <button class="primary" type="submit" style="margin-top:16px; width:100%">Sign in</button>
+    </form>
+  </div>
+</div>
+
+<div id="app-shell">
+  <header>
+    <div><strong>Modern LMS</strong> <span class="muted">platform console</span></div>
+    <div class="toolbar">
+      <span class="who" id="who"></span>
+      <button id="sign-out-btn">Sign out</button>
+    </div>
+  </header>
+  <nav id="nav">
+    <button data-tab="organizations">Organisations</button>
+    <button data-tab="staff">Staff</button>
+    <button data-tab="migrations">Migrations</button>
+    <button data-tab="audit">Audit log</button>
+  </nav>
+  <main id="main"></main>
+</div>
+
+<div id="modal-root"></div>
+
+<script>
+"use strict";
+
+const API = ""; // same origin as this page
+
+// ---------- token storage ----------
+const store = {
+  get access() { return localStorage.getItem("mlms_platform_access"); },
+  get refresh() { return localStorage.getItem("mlms_platform_refresh"); },
+  get expiresAt() { return Number(localStorage.getItem("mlms_platform_expires_at") || 0); },
+  set(tokens) {
+    localStorage.setItem("mlms_platform_access", tokens.access_token);
+    localStorage.setItem("mlms_platform_refresh", tokens.refresh_token);
+    localStorage.setItem("mlms_platform_expires_at", String(Date.now() + tokens.expires_in * 1000));
+  },
+  clear() {
+    localStorage.removeItem("mlms_platform_access");
+    localStorage.removeItem("mlms_platform_refresh");
+    localStorage.removeItem("mlms_platform_expires_at");
+  },
+};
+
+const state = { me: null, tab: "organizations" };
+
+// ---------- API helper ----------
+class ApiError extends Error {
+  constructor(status, detail) { super(detail); this.status = status; }
+}
+
+async function raw(path, opts) {
+  const res = await fetch(API + path, opts);
+  if (res.status === 204) return null;
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new ApiError(res.status, (body && (body.detail || body.title)) || `Request failed (${res.status})`);
+  }
+  return body;
+}
+
+async function refreshTokens() {
+  if (!store.refresh) throw new ApiError(401, "Not signed in");
+  const tokens = await raw("/v1/platform/auth/refresh", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ refresh_token: store.refresh }),
+  });
+  store.set(tokens);
+  return tokens;
+}
+
+async function api(path, { method = "GET", body, auth = true } = {}) {
+  if (auth && store.access && Date.now() > store.expiresAt - 30_000) {
+    try { await refreshTokens(); } catch { /* fall through; the call below will 401 */ }
+  }
+  const headers = { "content-type": "application/json" };
+  if (auth && store.access) headers.authorization = `Bearer ${store.access}`;
+  const opts = { method, headers };
+  if (body !== undefined) opts.body = JSON.stringify(body);
+
+  try {
+    return await raw(path, opts);
+  } catch (err) {
+    if (auth && err instanceof ApiError && err.status === 401 && store.refresh) {
+      await refreshTokens();
+      headers.authorization = `Bearer ${store.access}`;
+      return await raw(path, opts);
+    }
+    throw err;
+  }
+}
+
+function signOutLocally() {
+  store.clear();
+  state.me = null;
+  render();
+}
+
+// ---------- boot ----------
+async function boot() {
+  if (!store.access) return render();
+  try {
+    state.me = await api("/v1/platform/me");
+  } catch {
+    signOutLocally();
+    return;
+  }
+  render();
+}
+
+// ---------- rendering ----------
+const $ = (sel, root = document) => root.querySelector(sel);
+const el = (tag, attrs = {}, children = []) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined) continue;
+    if (k === "text") node.textContent = v;
+    else if (k === "html") node.innerHTML = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v);
+  }
+  for (const child of [].concat(children)) if (child) node.appendChild(child);
+  return node;
+};
+const fmtDate = (iso) => iso ? new Date(iso).toLocaleString() : "—";
+const badge = (status) => el("span", { class: `badge ${status}`, text: status });
+const fmtBytes = (bytes) => {
+  if (!bytes) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes, i = 0;
+  while (value >= 1024 && i < units.length - 1) { value /= 1024; i++; }
+  return `${value.toFixed(value < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
+};
+
+function render() {
+  const loginScreen = $("#login-screen");
+  const shell = $("#app-shell");
+  if (!state.me) {
+    loginScreen.style.display = "flex";
+    shell.classList.remove("visible");
+    return;
+  }
+  loginScreen.style.display = "none";
+  shell.classList.add("visible");
+  $("#who").textContent = `${state.me.display_name} · ${state.me.email} · ${state.me.role}`;
+
+  const main = $("#main");
+  if (state.me.must_change_password) {
+    // The API refuses every other endpoint until the password is changed, so
+    // there's nothing useful to fetch behind the modal.
+    openChangePasswordModal(true);
+    main.innerHTML = "";
+    return;
+  }
+
+  for (const btn of $("#nav").querySelectorAll("button")) {
+    btn.classList.toggle("active", btn.dataset.tab === state.tab);
+  }
+  main.innerHTML = "";
+  if (state.tab === "organizations") renderOrganizations(main);
+  else if (state.tab === "staff") renderStaff(main);
+  else if (state.tab === "migrations") renderMigrations(main);
+  else if (state.tab === "audit") renderAudit(main);
+}
+
+function banner(container, message, kind = "error") {
+  container.prepend(el("div", { class: `banner ${kind}`, text: message }));
+}
+
+// ---------- login ----------
+$("#login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const email = $("#login-email").value.trim();
+  const password = $("#login-password").value;
+  $("#login-error").innerHTML = "";
+  try {
+    const tokens = await api("/v1/platform/auth/login", {
+      method: "POST",
+      auth: false,
+      body: { email, password },
+    });
+    store.set(tokens);
+    state.me = await api("/v1/platform/me");
+    $("#login-password").value = "";
+    render();
+  } catch (err) {
+    $("#login-error").appendChild(el("div", { class: "banner error", text: err.message }));
+  }
+});
+
+$("#sign-out-btn").addEventListener("click", async () => {
+  try { await api("/v1/platform/auth/logout", { method: "POST" }); } catch { /* ignore */ }
+  signOutLocally();
+});
+
+$("#nav").addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-tab]");
+  if (!btn) return;
+  state.tab = btn.dataset.tab;
+  render();
+});
+
+// ---------- modal helper ----------
+function openModal(build) {
+  const root = $("#modal-root");
+  root.innerHTML = "";
+  const close = () => { root.innerHTML = ""; };
+  const overlay = el("div", { class: "overlay", onclick: (e) => { if (e.target === overlay) close(); } });
+  overlay.appendChild(build(close));
+  root.appendChild(overlay);
+  return close;
+}
+
+function openChangePasswordModal(forced) {
+  openModal((close) => {
+    const err = el("div");
+    const current = el("input", { type: "password", autocomplete: "current-password" });
+    const next = el("input", { type: "password", autocomplete: "new-password", minlength: "12" });
+    const cancelBtn = el("button", { text: "Cancel", onclick: close });
+    const submit = el("button", { class: "primary", text: "Change password" });
+    const form = el("form", {
+      onsubmit: async (e) => {
+        e.preventDefault();
+        err.innerHTML = "";
+        try {
+          await api("/v1/platform/auth/change-password", {
+            method: "POST",
+            body: { current_password: current.value, new_password: next.value },
+          });
+          state.me = await api("/v1/platform/me");
+          close();
+          render();
+        } catch (ex) { banner(err, ex.message); }
+      },
+    }, [
+      el("h2", { text: "Change your password" }),
+      forced ? el("p", { class: "muted", text: "You're signed in with a temporary password. Set a new one to continue." }) : null,
+      err,
+      el("label", { text: "Current password" }), current,
+      el("label", { text: "New password (12–128 characters)" }), next,
+      el("div", { class: "actions" }, [forced ? null : cancelBtn, submit]),
+    ]);
+    return el("div", { class: "modal" }, [form]);
+  });
+}
+
+// ---------- organisations ----------
+async function renderOrganizations(main) {
+  const card = el("div", { class: "card" });
+  main.appendChild(card);
+  const filter = el("select", {}, [
+    el("option", { value: "", text: "All statuses" }),
+    ...["pending_verification", "provisioning", "active", "suspended", "failed"].map((s) =>
+      el("option", { value: s, text: s })
+    ),
+  ]);
+  const search = el("input", { type: "search", placeholder: "Search name or slug…", style: "width:220px" });
+  card.appendChild(el("div", { class: "row" }, [
+    el("h2", { text: "Organisations" }),
+    el("div", { class: "toolbar" }, [search, filter]),
+  ]));
+  const body = el("div", { class: "empty", text: "Loading…" });
+  card.appendChild(body);
+
+  async function load() {
+    body.innerHTML = "";
+    try {
+      const params = new URLSearchParams();
+      if (filter.value) params.set("status", filter.value);
+      if (search.value.trim()) params.set("q", search.value.trim());
+      const query = params.toString() ? `?${params.toString()}` : "";
+      const orgs = await api(`/v1/platform/organizations${query}`);
+      if (!orgs.length) { body.appendChild(el("div", { class: "empty", text: "No organisations." })); return; }
+      const table = el("table", {}, [
+        el("thead", {}, [el("tr", {}, ["Name", "Slug", "Kind", "Region", "Status", "Created"].map((h) => el("th", { text: h })))]),
+      ]);
+      const tbody = el("tbody");
+      for (const org of orgs) {
+        const tr = el("tr", { class: "clickable", onclick: () => showOrganization(org.id) }, [
+          el("td", { text: org.name }),
+          el("td", {}, [el("code", { text: org.slug })]),
+          el("td", { text: org.kind }),
+          el("td", { text: org.region || "—" }),
+          el("td", {}, [badge(org.status)]),
+          el("td", { text: fmtDate(org.created_at) }),
+        ]);
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      body.appendChild(table);
+    } catch (err) { banner(body, err.message); }
+  }
+  filter.addEventListener("change", load);
+  let searchTimer;
+  search.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(load, 300);
+  });
+  await load();
+}
+
+async function showOrganization(id) {
+  openModal((close) => {
+    const body = el("div", { text: "Loading…", class: "muted" });
+    const modal = el("div", { class: "modal", style: "width:560px" }, [
+      el("div", { class: "row" }, [el("h2", { text: "Organisation" }), el("button", { text: "Close", onclick: close })]),
+      body,
+    ]);
+    (async () => {
+      try {
+        const org = await api(`/v1/platform/organizations/${id}`);
+        body.innerHTML = "";
+        const grid = el("div", { class: "detail-grid" }, [
+          el("div", { class: "muted", text: "Name" }), el("div", { text: org.name }),
+          el("div", { class: "muted", text: "Slug" }), el("div", {}, [el("code", { text: org.slug })]),
+          el("div", { class: "muted", text: "Kind" }), el("div", { text: org.kind }),
+          el("div", { class: "muted", text: "Country" }), el("div", { text: org.country_code }),
+          el("div", { class: "muted", text: "Timezone" }), el("div", { text: org.timezone }),
+          el("div", { class: "muted", text: "Locale" }), el("div", { text: org.default_locale }),
+          el("div", { class: "muted", text: "Status" }), el("div", {}, [badge(org.status)]),
+          el("div", { class: "muted", text: "Region" }), el("div", { text: org.region || "—" }),
+          el("div", { class: "muted", text: "Database" }), el("div", {}, [el("code", { text: org.database_host ? `${org.database_host} / ${org.database_name}` : "not provisioned yet" })]),
+          el("div", { class: "muted", text: "Bucket" }), el("div", {}, [el("code", { text: org.bucket || "—" })]),
+          el("div", { class: "muted", text: "Created" }), el("div", { text: fmtDate(org.created_at) }),
+        ]);
+        body.appendChild(grid);
+
+        body.appendChild(el("h3", { text: "Domains", style: "margin-top:18px" }));
+        if (!org.domains.length) {
+          body.appendChild(el("p", { class: "muted", text: "No custom domains." }));
+        } else {
+          const dt = el("table");
+          const dtbody = el("tbody");
+          for (const d of org.domains) {
+            dtbody.appendChild(el("tr", {}, [
+              el("td", {}, [el("code", { text: d.hostname })]),
+              el("td", { text: d.is_primary ? "primary" : "" }),
+              el("td", {}, [badge(d.status)]),
+            ]));
+          }
+          dt.appendChild(dtbody);
+          body.appendChild(dt);
+        }
+
+        body.appendChild(el("h3", { text: "Recent provisioning attempts", style: "margin-top:18px" }));
+        if (!org.recent_provisioning_jobs.length) {
+          body.appendChild(el("p", { class: "muted", text: "None." }));
+        } else {
+          const jt = el("table");
+          const jtbody = el("tbody");
+          for (const j of org.recent_provisioning_jobs) {
+            jtbody.appendChild(el("tr", {}, [
+              el("td", {}, [badge(j.status)]),
+              el("td", { text: `${j.attempts} attempt${j.attempts === 1 ? "" : "s"}` }),
+              el("td", { text: j.last_error || "" }),
+              el("td", { text: fmtDate(j.created_at) }),
+            ]));
+          }
+          jt.appendChild(jtbody);
+          body.appendChild(jt);
+        }
+
+        body.appendChild(el("h3", { text: "Usage", style: "margin-top:18px" }));
+        try {
+          const usage = await api(`/v1/platform/organizations/${id}/usage`);
+          body.appendChild(el("div", { class: "detail-grid" }, [
+            el("div", { class: "muted", text: "Students" }), el("div", { text: String(usage.student_count) }),
+            el("div", { class: "muted", text: "Staff" }), el("div", { text: String(usage.staff_count) }),
+            el("div", { class: "muted", text: "Storage" }), el("div", { text: fmtBytes(usage.storage_bytes) }),
+            el("div", { class: "muted", text: "Live sessions this month" }), el("div", { text: String(usage.live_sessions_this_month) }),
+            el("div", { class: "muted", text: "Live minutes this month" }), el("div", { text: String(usage.live_minutes_this_month) }),
+          ]));
+        } catch (err) {
+          body.appendChild(el("p", { class: "muted", text: `Usage unavailable: ${err.message}` }));
+        }
+
+        body.appendChild(el("h3", { text: "Support notes", style: "margin-top:18px" }));
+        const notesWrap = el("div", { class: "muted", text: "Loading…" });
+        body.appendChild(notesWrap);
+        const noteInput = el("input", { type: "text", placeholder: "Add a note…" });
+        const noteErr = el("div");
+        async function loadNotes() {
+          notesWrap.innerHTML = "";
+          try {
+            const notes = await api(`/v1/platform/organizations/${id}/support-notes`);
+            if (!notes.length) {
+              notesWrap.appendChild(el("p", { class: "muted", text: "No notes yet." }));
+            } else {
+              for (const note of notes) {
+                notesWrap.appendChild(el("div", { style: "margin-bottom:8px" }, [
+                  el("div", { text: note.note }),
+                  el("div", { class: "muted", style: "font-size:11px", text: `${note.staff_name || "—"} · ${fmtDate(note.created_at)}` }),
+                ]));
+              }
+            }
+          } catch (err) {
+            notesWrap.appendChild(el("p", { class: "muted", text: `Notes unavailable: ${err.message}` }));
+          }
+        }
+        await loadNotes();
+        body.appendChild(noteErr);
+        body.appendChild(el("form", {
+          class: "toolbar",
+          onsubmit: async (e) => {
+            e.preventDefault();
+            const note = noteInput.value.trim();
+            if (!note) return;
+            noteErr.innerHTML = "";
+            try {
+              await api(`/v1/platform/organizations/${id}/support-notes`, { method: "POST", body: { note } });
+              noteInput.value = "";
+              await loadNotes();
+            } catch (ex) { banner(noteErr, ex.message); }
+          },
+        }, [noteInput, el("button", { class: "primary", type: "submit", text: "Add note" })]));
+
+        const actionsErr = el("div");
+        const actions = el("div", { class: "toolbar", style: "margin-top:18px" });
+        if (state.me.role !== "admin") {
+          actions.appendChild(el("span", { class: "muted", text: "Read-only (support role)" }));
+        }
+        if (state.me.role === "admin" && org.status === "active") {
+          actions.appendChild(el("button", {
+            text: "Impersonate…",
+            onclick: async () => {
+              const identifier = window.prompt("User id or email to sign in as:");
+              if (!identifier) return;
+              const reason = window.prompt("Reason (recorded in both this organisation's audit log and the platform's):");
+              if (!reason || reason.trim() === "") return;
+              try {
+                const result = await api(`/v1/platform/organizations/${id}/impersonate`, {
+                  method: "POST",
+                  body: { user: identifier, reason },
+                });
+                const minutes = Math.max(1, Math.round(result.expires_in / 60));
+                body.appendChild(el("div", { class: "temp-password" }, [
+                  el("div", { text: `Access token for ${result.user.display_name} (${result.user.email || result.user.username || result.user.id}), valid ${minutes} minute${minutes === 1 ? "" : "s"}:` }),
+                  el("code", { text: result.access_token, style: "word-break: break-all; display: block;" }),
+                  el("small", { class: "hint", text: "No refresh token is issued. Use it as a Bearer token against this organisation's API." }),
+                ]));
+              } catch (ex) { banner(actionsErr, ex.message); }
+            },
+          }));
+          actions.appendChild(el("button", {
+            class: "danger",
+            text: "Suspend…",
+            onclick: async () => {
+              const reason = window.prompt("Reason for suspending this organisation (recorded in the audit log):");
+              if (reason === null || reason.trim() === "") return;
+              try {
+                await api(`/v1/platform/organizations/${id}/suspend`, { method: "POST", body: { reason } });
+                close();
+                renderOrganizations($("#main"));
+              } catch (ex) { banner(actionsErr, ex.message); }
+            },
+          }));
+        } else if (state.me.role === "admin" && org.status === "suspended") {
+          actions.appendChild(el("button", {
+            class: "primary",
+            text: "Reactivate",
+            onclick: async () => {
+              try {
+                await api(`/v1/platform/organizations/${id}/reactivate`, { method: "POST" });
+                close();
+                renderOrganizations($("#main"));
+              } catch (ex) { banner(actionsErr, ex.message); }
+            },
+          }));
+        }
+        body.appendChild(actionsErr);
+        body.appendChild(actions);
+      } catch (err) {
+        body.innerHTML = "";
+        banner(body, err.message);
+      }
+    })();
+    return modal;
+  });
+}
+
+// ---------- staff ----------
+async function renderStaff(main) {
+  const isAdmin = state.me.role === "admin";
+  const card = el("div", { class: "card" });
+  main.appendChild(card);
+  card.appendChild(el("div", { class: "row" }, [
+    el("h2", { text: "Platform staff" }),
+    el("div", { class: "toolbar" }, [
+      isAdmin ? el("button", { class: "primary", text: "Invite…", onclick: openInviteModal }) : el("span", { class: "muted", text: "Read-only (support role)" }),
+    ]),
+  ]));
+  const body = el("div", { class: "empty", text: "Loading…" });
+  card.appendChild(body);
+
+  async function load() {
+    body.innerHTML = "";
+    try {
+      const staff = await api("/v1/platform/staff");
+      const table = el("table", {}, [
+        el("thead", {}, [el("tr", {}, ["Name", "Email", "Role", "Status", "Invited", ""].map((h) => el("th", { text: h })))]),
+      ]);
+      const tbody = el("tbody");
+      for (const person of staff) {
+        const isSelf = person.id === state.me.id;
+        let actionBtn = null;
+        if (isAdmin) {
+          actionBtn = person.status === "active"
+            ? el("button", {
+                class: "danger",
+                text: "Suspend",
+                disabled: isSelf ? "true" : null,
+                title: isSelf ? "You can't suspend your own account" : "",
+                onclick: () => setStaffStatus(person.id, "suspended", load),
+              })
+            : el("button", { class: "primary", text: "Reactivate", onclick: () => setStaffStatus(person.id, "active", load) });
+        }
+        tbody.appendChild(el("tr", {}, [
+          el("td", { text: person.display_name }),
+          el("td", { text: person.email }),
+          el("td", { text: person.role }),
+          el("td", {}, [badge(person.status)]),
+          el("td", { text: fmtDate(person.created_at) }),
+          el("td", {}, [actionBtn]),
+        ]));
+      }
+      table.appendChild(tbody);
+      body.appendChild(table);
+    } catch (err) { banner(body, err.message); }
+  }
+  await load();
+
+  async function setStaffStatus(id, status, reload) {
+    try {
+      await api(`/v1/platform/staff/${id}`, { method: "PATCH", body: { status } });
+      reload();
+    } catch (err) {
+      window.alert(err.message);
+    }
+  }
+
+  function openInviteModal() {
+    openModal((close) => {
+      const err = el("div");
+      const email = el("input", { type: "email", required: "true" });
+      const name = el("input", { type: "text", required: "true" });
+      const role = el("select", {}, [
+        el("option", { value: "admin", text: "Admin — full access" }),
+        el("option", { value: "support", text: "Support — read-only" }),
+      ]);
+      const result = el("div");
+      const form = el("form", {
+        onsubmit: async (e) => {
+          e.preventDefault();
+          err.innerHTML = "";
+          try {
+            const created = await api("/v1/platform/staff", {
+              method: "POST",
+              body: { email: email.value.trim(), display_name: name.value.trim(), role: role.value },
+            });
+            form.style.display = "none";
+            result.appendChild(el("div", { class: "temp-password" }, [
+              el("div", { text: `Temporary password for ${created.email} (shown once):` }),
+              el("code", { text: created.temporary_password }),
+              el("small", { class: "hint", text: "They'll be asked to change it at first sign-in." }),
+            ]));
+            result.appendChild(el("div", { class: "actions" }, [el("button", { class: "primary", text: "Done", onclick: () => { close(); load(); } })]));
+          } catch (ex) { banner(err, ex.message); }
+        },
+      }, [
+        el("h2", { text: "Invite platform staff" }),
+        err,
+        el("label", { text: "Email" }), email,
+        el("label", { text: "Display name" }), name,
+        el("label", { text: "Role" }), role,
+        el("div", { class: "actions" }, [el("button", { text: "Cancel", onclick: close }), el("button", { class: "primary", type: "submit", text: "Invite" })]),
+      ]);
+      return el("div", { class: "modal" }, [form, result]);
+    });
+  }
+}
+
+// ---------- audit log ----------
+async function renderAudit(main) {
+  const card = el("div", { class: "card" });
+  main.appendChild(card);
+  card.appendChild(el("div", { class: "row" }, [el("h2", { text: "Audit log" })]));
+  const body = el("div", { class: "empty", text: "Loading…" });
+  const loadMoreWrap = el("div", { style: "text-align:center; margin-top:10px" });
+  card.appendChild(body);
+  card.appendChild(loadMoreWrap);
+
+  let before = null;
+  const table = el("table", {}, [
+    el("thead", {}, [el("tr", {}, ["When", "Staff", "Action", "Target", "Details"].map((h) => el("th", { text: h })))]),
+  ]);
+  const tbody = el("tbody");
+  table.appendChild(tbody);
+  let loaded = false;
+
+  async function loadPage() {
+    try {
+      const query = before ? `?before=${encodeURIComponent(before)}` : "";
+      const entries = await api(`/v1/platform/audit-log${query}`);
+      if (!loaded) { body.innerHTML = ""; body.appendChild(table); loaded = true; }
+      for (const entry of entries) {
+        tbody.appendChild(el("tr", {}, [
+          el("td", { text: fmtDate(entry.occurred_at) }),
+          el("td", { text: entry.staff_name || "—" }),
+          el("td", {}, [el("code", { text: entry.action })]),
+          el("td", { text: `${entry.target_type}:${entry.target_id}` }),
+          el("td", { class: "mono", text: JSON.stringify(entry.details) }),
+        ]));
+      }
+      before = entries.length ? entries[entries.length - 1].id : before;
+      loadMoreWrap.innerHTML = "";
+      if (entries.length === 50) {
+        loadMoreWrap.appendChild(el("button", { text: "Load more", onclick: loadPage }));
+      } else if (!loaded || !tbody.children.length) {
+        body.innerHTML = "";
+        body.appendChild(el("div", { class: "empty", text: "No audit entries yet." }));
+      }
+    } catch (err) { banner(body, err.message); }
+  }
+  await loadPage();
+}
+
+// ---------- migrations dashboard ----------
+async function renderMigrations(main) {
+  const card = el("div", { class: "card" });
+  main.appendChild(card);
+  card.appendChild(el("div", { class: "row" }, [el("h2", { text: "Migrations" })]));
+  const body = el("div", { class: "empty", text: "Loading…" });
+  card.appendChild(body);
+
+  try {
+    const status = await api("/v1/platform/migrations");
+    body.innerHTML = "";
+
+    body.appendChild(el("h3", { text: "Control database" }));
+    body.appendChild(el("p", {}, [
+      `${status.control.applied_count} of ${status.control.known_count} migrations applied.`,
+    ]));
+    if (status.control.pending.length) {
+      const t = el("table", {}, [el("thead", {}, [el("tr", {}, ["Version", "Description"].map((h) => el("th", { text: h })))])]);
+      const tb = el("tbody");
+      for (const m of status.control.pending) {
+        tb.appendChild(el("tr", {}, [el("td", {}, [el("code", { text: String(m.version) })]), el("td", { text: m.description })]));
+      }
+      t.appendChild(tb);
+      body.appendChild(t);
+    }
+
+    body.appendChild(el("h3", { text: "Tenants", style: "margin-top:18px" }));
+    body.appendChild(el("p", { class: "muted", text:
+      `${status.tenants_checked} checked, ${status.tenants_unreachable} unreachable, `
+      + `${status.tenants_not_provisioned} not yet provisioned. Cached by a background check every few minutes`
+      + (status.oldest_check ? ` — oldest: ${fmtDate(status.oldest_check)}.` : "."),
+    }));
+    if (status.tenants_unreachable) {
+      body.appendChild(el("div", { class: "empty", text:
+        `${status.tenants_unreachable} tenant database(s) couldn't be reached on their last check; `
+        + "their migration status below may be stale.",
+      }));
+    }
+    if (!status.tenants_behind.length) {
+      body.appendChild(el("div", { class: "empty", text: "Every checked tenant is fully migrated." }));
+    } else {
+      const t = el("table", {}, [el("thead", {}, [el("tr", {}, ["Organisation", "Status", "Pending migrations"].map((h) => el("th", { text: h })))])]);
+      const tb = el("tbody");
+      for (const t2 of status.tenants_behind) {
+        tb.appendChild(el("tr", { class: "clickable", onclick: () => showOrganization(t2.organization_id) }, [
+          el("td", { text: t2.name }),
+          el("td", {}, [badge("pending")]),
+          el("td", { text: String(t2.pending_count) }),
+        ]));
+      }
+      t.appendChild(tb);
+      body.appendChild(t);
+    }
+  } catch (err) { banner(body, err.message); }
+}
+
+boot();
+</script>
+</body>
+</html>

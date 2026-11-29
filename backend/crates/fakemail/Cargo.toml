@@ -1,0 +1,24 @@
+[package]
+name = "mlms-fakemail"
+description = "Development fake inboxes for Modern LMS: made-up mailboxes that receive and keep mail instead of it leaving the platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mlms-auth.workspace = true
+mlms-core.workspace = true
+mlms-mail.workspace = true
+rand.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+utoipa.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
