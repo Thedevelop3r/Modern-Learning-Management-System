@@ -1,0 +1,30 @@
+.features {
+  display: flex;
+  align-items: center;
+  padding: 2rem 0;
+  width: 100%;
+}
+
+.card {
+  text-decoration: none;
+  color: inherit;
+  display: block;
+  height: 100%;
+}
+
+.card:hover {
+  text-decoration: none;
+  color: inherit;
+}
+
+.card > div {
+  height: 100%;
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+  border: 1px solid var(--ifm-color-emphasis-200);
+}
+
+.card:hover > div {
+  box-shadow: var(--ifm-global-shadow-lw);
+  transform: translateY(-2px);
+  border-color: var(--ifm-color-primary);
+}
