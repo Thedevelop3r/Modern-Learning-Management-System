@@ -9,7 +9,8 @@ under **Unreleased**.
 
 ## Unreleased
 
-Nothing yet.
+- The API reference now explains the error format, what each status code
+  means and how clients should handle it ([#62](https://github.com/Thedevelop3r/Modern-Learning-Management-System/issues/62)).
 
 ## 2026-11-29 — First public release
 
