@@ -1,0 +1,30 @@
+import type { Metadata } from "next";
+import "./globals.css";
+import ThemeRegistry from "@/theme/ThemeRegistry";
+import QueryProvider from "@/lib/QueryProvider";
+import { AuthProvider } from "@/lib/auth/AuthContext";
+import { PlatformAuthProvider } from "@/lib/auth/PlatformAuthContext";
+import { ToastProvider } from "@/lib/toast/ToastContext";
+
+export const metadata: Metadata = {
+  title: "Modern LMS",
+  description: "Provisioning, organization, student and staff consoles for Modern LMS.",
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" suppressHydrationWarning>
+      <body>
+        <ThemeRegistry>
+          <QueryProvider>
+            <ToastProvider>
+              <AuthProvider>
+                <PlatformAuthProvider>{children}</PlatformAuthProvider>
+              </AuthProvider>
+            </ToastProvider>
+          </QueryProvider>
+        </ThemeRegistry>
+      </body>
+    </html>
+  );
+}

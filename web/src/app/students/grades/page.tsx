@@ -1,0 +1,139 @@
+"use client";
+
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
+import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
+import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
+import GlassCard from "@/components/ui/GlassCard";
+import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { useToast } from "@/lib/toast/ToastContext";
+import { clientApiOrigin } from "@/lib/api/clientOrigin";
+import { myAssignments } from "@/lib/api/assignments";
+import { myGpa, myTranscript } from "@/lib/api/gpa";
+import type { MyAssignment } from "@/lib/api/types";
+import { formatAssignmentScore } from "@/lib/format";
+import { ApiError } from "@/lib/api/http";
+import { triggerBlobDownload } from "@/lib/download";
+
+const columns: DataTableColumn<MyAssignment>[] = [
+  { key: "course", header: "Course", render: (a) => `${a.course_code} — ${a.course_title}` },
+  { key: "title", header: "Assignment", render: (a) => a.title },
+  { key: "due", header: "Due", render: (a) => a.due_at?.slice(0, 10) ?? "—" },
+  { key: "score", header: "Score", align: "right", render: formatAssignmentScore },
+];
+
+function GpaSummaryCard() {
+  const { accessToken } = useAuth();
+  const { showToast } = useToast();
+  const [downloading, setDownloading] = useState(false);
+
+  const gpaQuery = useQuery({
+    queryKey: ["my-gpa", accessToken],
+    queryFn: () => myGpa(clientApiOrigin(), accessToken as string),
+    enabled: !!accessToken,
+  });
+
+  async function downloadTranscript() {
+    if (!accessToken) return;
+    setDownloading(true);
+    try {
+      const blob = await myTranscript(clientApiOrigin(), accessToken);
+      triggerBlobDownload(blob, "transcript.pdf");
+    } catch (error) {
+      showToast(
+        error instanceof ApiError ? error.message : "Could not download the transcript.",
+        "error",
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  return (
+    <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+          GPA
+        </Typography>
+        <Button
+          size="small"
+          startIcon={<DownloadOutlinedIcon />}
+          disabled={downloading}
+          onClick={downloadTranscript}
+        >
+          Download transcript
+        </Button>
+      </Stack>
+
+      {gpaQuery.isPending ? (
+        <Typography variant="body2" color="text.secondary">
+          Loading…
+        </Typography>
+      ) : gpaQuery.error ? (
+        <Typography variant="body2" color="error">
+          {(gpaQuery.error as Error).message}
+        </Typography>
+      ) : (
+        <Stack spacing={1.5}>
+          <Typography variant="h4" sx={{ fontWeight: 700 }}>
+            {gpaQuery.data?.cgpa?.toFixed(2) ?? "—"}
+            <Typography component="span" variant="body2" color="text.secondary" sx={{ ml: 1 }}>
+              CGPA · {gpaQuery.data?.total_credit_hours ?? 0} credit hours
+            </Typography>
+          </Typography>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {gpaQuery.data?.terms.map((term) => (
+              <Chip
+                key={term.term_id}
+                size="small"
+                variant="outlined"
+                label={`${term.term_name}: ${term.gpa.toFixed(2)}`}
+              />
+            ))}
+          </Stack>
+        </Stack>
+      )}
+    </GlassCard>
+  );
+}
+
+export default function StudentGradesPage() {
+  const { accessToken } = useAuth();
+
+  const assignmentsQuery = useQuery({
+    queryKey: ["my-assignments", accessToken],
+    queryFn: () => myAssignments(clientApiOrigin(), accessToken as string),
+    enabled: !!accessToken,
+  });
+
+  return (
+    <Stack spacing={3}>
+      <Stack>
+        <Typography variant="h5" sx={{ fontWeight: 700 }}>
+          Grades
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          Published assignments across your active sections, by due date.
+        </Typography>
+      </Stack>
+
+      <GpaSummaryCard />
+
+      <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
+        <DataTable
+          columns={columns}
+          rows={assignmentsQuery.data}
+          rowKey={(a) => a.id}
+          isLoading={assignmentsQuery.isPending}
+          error={assignmentsQuery.error as Error | null}
+          onRetry={() => assignmentsQuery.refetch()}
+          emptyMessage="No published assignments yet."
+        />
+      </GlassCard>
+    </Stack>
+  );
+}
