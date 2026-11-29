@@ -1,0 +1,397 @@
+# The whole Modern LMS stack — dependencies, every backend binary (release
+# builds) and the Next.js frontend (production `next build`, standalone
+# server) — in one command. From the repo root:
+#
+#   docker compose up -d --build
+#
+# (the root compose.yaml just includes this file; the long form
+# `docker compose -f infra/docker/compose.yaml up -d --build` is the same).
+# Optional: `cp infra/docker/.env.example infra/docker/.env` to override
+# the defaults below.
+#
+# Default Provisioner (platform-staff) login once it's up, at
+# http://localhost:3000/platform-login or http://localhost:8081/console
+# (see PLATFORM_BOOTSTRAP_EMAIL/PASSWORD below, and the root README):
+#
+#   mlmsadmin / mlmspassword
+#
+# Host ports:
+#   web 3000 · lms-api 8080 · platform-api 8081 · media-sfu 8090 (+ UDP 50000)
+#   Postgres 5432 · PgBouncer 6432 · Valkey 6379 · NATS 4222 (monitor 8222)
+#   RustFS (S3 API) 9000 (console 9001) · coturn 3478 · Mailpit SMTP 1025 (UI 8025)
+#
+# On `up`, `migrator` migrates the control database and exits; the APIs,
+# `provisioner` and `workers` wait for it. `piston-setup` installs the
+# live-class IDE's languages into `piston` and exits. Both are one-shot,
+# so they show as "Exited (0)" afterwards — that's expected.
+#
+# Upgrade tenant databases after a schema change (see the root README for
+# why that's a separate invocation from "control"):
+#
+#   docker compose run --rm migrator tenants
+#
+# Just the dependencies, for running the backend/frontend on the host:
+#
+#   docker compose up -d postgres pgbouncer valkey nats rustfs coturn mailpit
+#
+# `provisioner` and `workers` have no HTTP port of their own — their
+# compose logs are how you watch them.
+#
+# MLMS_ENVIRONMENT is left at its default, `local`: the services refuse to
+# start as `production` with the development secrets, permissive CORS and
+# fake mail this file relies on. A real deployment sets real secrets, mail,
+# TLS and domains — see env.md.
+
+name: modern-lms
+
+x-backend-env: &backend-env
+  # Every backend bin resolves `localhost` to *itself* inside its own
+  # container, not to the services above — these override `mlms_config`'s
+  # own dev defaults (crates/config/src/lib.rs's `Settings::defaults`) to
+  # the compose network's own service names instead. Nothing here needs
+  # to change the *client*-facing URLs (`MLMS_LIVE__SIGNALLING_URL`, its
+  # STUN/TURN urls, `MLMS_SIGNUP__VERIFY_URL`): those are resolved by a
+  # browser on the host, which already reaches `localhost:<published
+  # port>` fine, exactly as in the non-Docker setup.
+  MLMS_CONTROL_DATABASE__URL: postgres://${POSTGRES_USER:-mlms}:${POSTGRES_PASSWORD:-mlms}@postgres:5432/${POSTGRES_DB:-mlms_control}
+  MLMS_TENANT_DATABASES__HOST: postgres
+  MLMS_TENANT_DATABASES__ADMIN_URL: postgres://${POSTGRES_USER:-mlms}:${POSTGRES_PASSWORD:-mlms}@postgres:5432/postgres
+  # lms-api/provisioner call RustFS directly (delete, ensure-bucket), not
+  # just through presigned URLs, so this one has to be the in-network
+  # endpoint — which then means a *presigned* URL handed to a browser on
+  # the host won't resolve "rustfs" unless you add it to your hosts file
+  # (RustFS's port is still published, so `127.0.0.1 rustfs` is enough):
+  #   echo "127.0.0.1 rustfs" | sudo tee -a /etc/hosts
+  MLMS_OBJECT_STORAGE__ENDPOINT: http://rustfs:9000
+  MLMS_OBJECT_STORAGE__ACCESS_KEY_ID: ${RUSTFS_ACCESS_KEY:-mlms}
+  MLMS_OBJECT_STORAGE__SECRET_ACCESS_KEY: ${RUSTFS_SECRET_KEY:-mlms-dev-secret}
+  MLMS_MAIL__SMTP_URL: smtp://mailpit:1025
+  MLMS_NATS__URL: nats://nats:4222
+  MLMS_REDIS__URL: redis://valkey:6379
+  # Only lms-api's own live_ide.rs calls this; the other services below
+  # just carry an env var they never read. Never exposed to a browser —
+  # see the `piston` service's own comment for what this points at and
+  # the one-time setup it needs.
+  MLMS_LIVE__IDE_EXECUTOR_URL: http://piston:2000
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mlms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mlms}
+      POSTGRES_DB: ${POSTGRES_DB:-mlms_control}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mlms} -d ${POSTGRES_DB:-mlms_control}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # A mounted pgbouncer.ini, not DATABASE_URLS/DB_* env vars: the image's
+    # entrypoint only builds those into a postgres:// URL per database, so it
+    # can't express the wildcard "every database" entry this needs (see
+    # pgbouncer.ini's own comment). The entrypoint skips its generator
+    # entirely once pgbouncer.ini already exists at this path.
+    volumes:
+      - ./pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+      - ./pgbouncer-userlist.txt:/etc/pgbouncer/userlist.txt:ro
+    ports:
+      - "6432:5432"
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  nats:
+    image: nats:2-alpine
+    restart: unless-stopped
+    command: ["--jetstream", "--store_dir", "/data", "--http_port", "8222"]
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    volumes:
+      - nats-data:/data
+
+  rustfs:
+    # MinIO no longer publishes images on Docker Hub, and quay.io has started
+    # 401ing anonymous pulls of the pinned MinIO tag our integration tests
+    # used -- RustFS is S3-API-compatible and still pulls cleanly from Hub.
+    image: rustfs/rustfs:latest
+    restart: unless-stopped
+    environment:
+      RUSTFS_VOLUMES: /data/rustfs0
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-mlms}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-mlms-dev-secret}
+      RUSTFS_OBS_LOGGER_LEVEL: info
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - rustfs-data:/data
+
+  coturn:
+    image: coturn/coturn:latest
+    restart: unless-stopped
+    command:
+      - "-n"
+      - "--log-file=stdout"
+      - "--listening-port=3478"
+      - "--min-port=49160"
+      - "--max-port=49200"
+      - "--realm=modernlms.local"
+      - "--use-auth-secret"
+      - "--static-auth-secret=${TURN_SECRET:-mlms-dev-turn-secret}"
+      - "--no-cli"
+    ports:
+      - "3478:3478"
+      - "3478:3478/udp"
+      - "49160-49200:49160-49200/udp"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  # --- the backend binaries and the frontend ---
+
+  migrator:
+    build:
+      context: ../..
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        BIN: migrator
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *backend-env
+    # Not a daemon: run on demand (see the header comment above), so no
+    # `restart:` policy — the default ("no") is correct here.
+    command: ["control"]
+
+  platform-api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        BIN: platform-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # Without this, `up` starts platform-api concurrently
+      # with migrator instead of after it, so it can hit the control
+      # database before `migrator control` has created its schema.
+      migrator:
+        condition: service_completed_successfully
+    environment:
+      <<: *backend-env
+      # Creates the first platform-staff account at startup if none
+      # exists yet -- never overwrites one that already exists, so these
+      # are safe to leave in place. Defaulted here (not blank) because this
+      # project is still under active development: every fresh stack gets
+      # a working Provisioner login out of the box. Override or unset both
+      # once the platform has real staff, and always override them outside
+      # local/dev.
+      MLMS_PLATFORM_AUTH__BOOTSTRAP_EMAIL: ${PLATFORM_BOOTSTRAP_EMAIL:-mlmsadmin}
+      MLMS_PLATFORM_AUTH__BOOTSTRAP_PASSWORD: ${PLATFORM_BOOTSTRAP_PASSWORD:-mlmspassword}
+      # The emailed signup link opens the web app's own /verify-email page
+      # (published on the host's port 3000), not a separate marketing site.
+      MLMS_SIGNUP__VERIFY_URL: ${SIGNUP_VERIFY_URL:-http://localhost:3000/verify-email}
+      # The web app (localhost:3000) calls this API straight from the
+      # browser for console data. Allowed only in `local`; services refuse
+      # to start with it anywhere else.
+      MLMS_HTTP__PERMISSIVE_CORS: "true"
+    ports:
+      - "8081:8081"
+
+  lms-api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        BIN: lms-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # See platform-api's depends_on above: without this, lms-api can
+      # start before `migrator control` has created the control schema.
+      migrator:
+        condition: service_completed_successfully
+    environment:
+      <<: *backend-env
+      # The browser calls this API directly from the web app's origin
+      # (localhost:3000), at `{slug}.modernlms.localhost:8080`. Allowed only
+      # in `local`.
+      MLMS_HTTP__PERMISSIVE_CORS: "true"
+      # The web app's own server routes reach this container as
+      # `lms-api:8080`, a name that can't carry a tenant, so they name the
+      # organisation in X-Forwarded-Host instead (web/src/lib/tenant.ts).
+      MLMS_HTTP__TRUST_FORWARDED_HOST: "true"
+    ports:
+      - "8080:8080"
+
+  provisioner:
+    build:
+      context: ../..
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        BIN: provisioner
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # See platform-api's depends_on above: without this, provisioner
+      # can start before `migrator control` has created the control schema.
+      migrator:
+        condition: service_completed_successfully
+    environment: *backend-env
+
+  workers:
+    build:
+      context: ../..
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        BIN: workers
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # See platform-api's depends_on above: without this, workers can
+      # start before `migrator control` has created the control schema.
+      migrator:
+        condition: service_completed_successfully
+    environment: *backend-env
+
+  media-sfu:
+    build:
+      context: ../..
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        BIN: media-sfu
+    restart: unless-stopped
+    environment:
+      # Pinned to one shard (one UDP port, 50000) so this file only has to
+      # publish one — MLMS_LIVE__SFU__ENGINE_THREADS unset defaults to one
+      # per host CPU, each needing its own published port (docs/spikes/
+      # 0001-live-sfu.md has the full picture; this file trades that
+      # scalability for a simple compose file).
+      MLMS_LIVE__SFU__ENGINE_THREADS: "1"
+      # The address clients' ICE candidates actually need to reach — unset
+      # (the default) detects the *container's* interface, which is wrong
+      # the moment a client lives outside this compose network. 127.0.0.1
+      # only works for a browser on this same host.
+      MLMS_LIVE__SFU__ANNOUNCE_IP: ${SFU_ANNOUNCE_IP:-127.0.0.1}
+    ports:
+      - "8090:8090"
+      - "50000:50000/udp"
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/frontend.Dockerfile
+      args:
+        # Baked into the client bundle at build time — a browser on the
+        # host reaches lms-api/platform-api via their published ports
+        # above, so these stay "localhost", not a compose service name.
+        NEXT_PUBLIC_DEV_TENANT_HOST: ${NEXT_PUBLIC_DEV_TENANT_HOST:-localhost:8080}
+        NEXT_PUBLIC_PLATFORM_API_HOST: ${NEXT_PUBLIC_PLATFORM_API_HOST:-localhost:8081}
+        # One API host per organisation, so lms-api can tell them apart by
+        # Host. `*.localhost` resolves to the loopback address in browsers.
+        # A literal, not `${…:-…}`: Compose would read the `}` of `{tenant}`
+        # as the end of the variable.
+        NEXT_PUBLIC_API_HOST_TEMPLATE: "{tenant}.modernlms.localhost:8080"
+    environment:
+      # Unlike the build args above, these are read at container start, not
+      # baked into the browser bundle: the sign-in BFF routes
+      # (app/api/auth/login, app/api/platform-auth/login) run in this
+      # container's own Node server, which can't reach `lms-api`/
+      # `platform-api` at "localhost" the way a browser on the host can —
+      # it needs their compose service names instead.
+      TENANT_API_INTERNAL_HOST: lms-api:8080
+      PLATFORM_API_INTERNAL_HOST: platform-api:8081
+      # With TENANT_API_INTERNAL_HOST above, the organisation travels in
+      # X-Forwarded-Host as `{slug}.{PLATFORM_DOMAIN}` (lms-api's own
+      # platform_domain), which lms-api trusts here.
+      PLATFORM_DOMAIN: modernlms.localhost
+    restart: unless-stopped
+    depends_on:
+      - lms-api
+      - platform-api
+    ports:
+      - "3000:3000"
+
+  # Sandboxed executor for the live-class integrated IDE
+  # (`lms-api/src/live_ide.rs`): Piston (https://github.com/engineer-man/
+  # piston), a purpose-built, widely-used open-source code runner — never
+  # a homemade sandbox, and never reachable from a browser (only lms-api
+  # calls it, over the compose network, at the URL `MLMS_LIVE__IDE_EXECUTOR_URL`
+  # above points at).
+  #
+  # `privileged: true` is Piston's own requirement, not something this
+  # project adds on top: it builds its *own* internal sandboxes (process/
+  # namespace isolation per run) and needs the capabilities to do that.
+  # That privilege is scoped to this one container alone — it has no
+  # access to the tenant databases, object storage, or anything else in
+  # this stack beyond what a code run itself needs. Review this with
+  # whoever owns deployment before running it anywhere but a trusted dev
+  # machine.
+  #
+  # Ships with no languages installed; `piston-setup` below installs them
+  # (python 3.12.0, gcc 10.2.0 for C and C++, java 15.0.2) into the
+  # `piston-packages` volume on every `up` — already-installed packages are
+  # skipped, so after the first run it exits in a second. The image has no
+  # package-manager CLI (`cli.js` lives in Piston's repo, not this image),
+  # so the script calls Piston's own HTTP API.
+  piston:
+    image: ghcr.io/engineer-man/piston:latest
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - piston-packages:/piston/packages
+
+  # One-shot: installs the IDE's languages into `piston` (see above), then
+  # exits. Reuses Piston's own image only for its Node runtime; the script
+  # waits for Piston's API to come up first.
+  piston-setup:
+    image: ghcr.io/engineer-man/piston:latest
+    depends_on:
+      - piston
+    entrypoint: ["node", "/piston-install.js"]
+    environment:
+      PISTON_HOST: piston
+    volumes:
+      - ./piston-install.js:/piston-install.js:ro
+
+volumes:
+  postgres-data:
+  valkey-data:
+  nats-data:
+  rustfs-data:
+  piston-packages:

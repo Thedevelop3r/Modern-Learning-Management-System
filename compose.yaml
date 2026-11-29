@@ -1,0 +1,11 @@
+# The whole stack — dependencies, backend and frontend — in one command:
+#
+#   docker compose up -d --build
+#
+# Everything lives in infra/docker/compose.yaml (see its header for ports
+# and details); this file only includes it so the command works from the
+# repo root without `-f`. Overrides go in infra/docker/.env.
+name: modern-lms
+
+include:
+  - infra/docker/compose.yaml
