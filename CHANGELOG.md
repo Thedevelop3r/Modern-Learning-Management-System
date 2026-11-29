@@ -11,6 +11,8 @@ under **Unreleased**.
 
 - The API reference now explains the error format, what each status code
   means and how clients should handle it ([#62](https://github.com/Thedevelop3r/Modern-Learning-Management-System/issues/62)).
+- New troubleshooting page for the local Docker stack, in the deployment
+  docs ([#60](https://github.com/Thedevelop3r/Modern-Learning-Management-System/issues/60)).
 
 ## 2026-11-29 — First public release
 
