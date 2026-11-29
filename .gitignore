@@ -1,0 +1,28 @@
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vs/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Rust
+backend/target/
+
+# Node
+node_modules/
+
+# Python
+__pycache__/
+
+# Terraform / OpenTofu
+.terraform/
+*.tfstate
+*.tfstate.*
+.vs
