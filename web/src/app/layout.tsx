@@ -7,7 +7,10 @@ import { PlatformAuthProvider } from "@/lib/auth/PlatformAuthContext";
 import { ToastProvider } from "@/lib/toast/ToastContext";
 
 export const metadata: Metadata = {
-  title: "Modern LMS",
+  title: {
+    default: "Modern LMS",
+    template: "%s · Modern LMS",
+  },
   description: "Provisioning, organization, student and staff consoles for Modern LMS.",
 };
 

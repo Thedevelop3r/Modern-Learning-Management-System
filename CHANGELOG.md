@@ -9,6 +9,7 @@ under **Unreleased**.
 
 ## Unreleased
 
+- Staff pages now have their own browser tab titles, Staff portal and Gradebook, instead of the same title on every page ([#42](https://github.com/Thedevelop3r/Modern-Learning-Management-System/issues/42)).
 - The API reference now explains the error format, what each status code
   means and how clients should handle it ([#62](https://github.com/Thedevelop3r/Modern-Learning-Management-System/issues/62)).
 - New troubleshooting page for the local Docker stack, in the deployment
