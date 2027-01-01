@@ -372,6 +372,86 @@ async fn calendar_events(
         });
     }
 
+    #[derive(sqlx::FromRow)]
+    struct ChildExamRow {
+        id: Uuid,
+        student_user_id: Uuid,
+        student_name: String,
+        title: String,
+        exam_date: String,
+        starts_at: String,
+        ends_at: String,
+        room: Option<String>,
+        section_code: String,
+        course_code: String,
+    }
+    let child_exams: Vec<ChildExamRow> = sqlx::query_as(
+        "SELECT ex.id, sg.student_user_id, \
+         trim(st.first_name || ' ' || st.last_name) AS student_name, \
+         ex.title, to_char(ex.exam_date, 'YYYY-MM-DD') AS exam_date, \
+         to_char(ex.starts_at, 'HH24:MI') AS starts_at, to_char(ex.ends_at, 'HH24:MI') AS ends_at, \
+         ex.room, s.code AS section_code, c.code AS course_code \
+         FROM student_guardians sg \
+         JOIN students st ON st.user_id = sg.student_user_id \
+         JOIN enrollments e ON e.student_user_id = sg.student_user_id AND e.status = 'active' \
+         JOIN exams ex ON ex.section_id = e.section_id \
+         JOIN sections s ON s.id = ex.section_id \
+         JOIN course_offerings o ON o.id = s.offering_id \
+         JOIN courses c ON c.id = o.course_id \
+         WHERE sg.guardian_user_id = $1 \
+           AND ex.exam_date >= $2::date AND ex.exam_date <= $3::date \
+         ORDER BY ex.exam_date, ex.starts_at",
+    )
+    .bind(user_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *conn)
+    .await?;
+    for exam in child_exams {
+        events.push(CalendarEvent {
+            id: format!("child-exam:{}:{}", exam.student_user_id, exam.id),
+            kind: "exam".to_owned(),
+            title: format!("{}: {}", exam.student_name, exam.title),
+            starts_at: format!("{}T{}:00", exam.exam_date, exam.starts_at),
+            ends_at: Some(format!("{}T{}:00", exam.exam_date, exam.ends_at)),
+            location: exam.room,
+            course_code: exam.course_code,
+            section_code: exam.section_code,
+        });
+    }
+
+    #[derive(sqlx::FromRow)]
+    struct HolidayRow {
+        id: Uuid,
+        name: String,
+        starts_on: String,
+        ends_on: String,
+    }
+    let holidays: Vec<HolidayRow> = sqlx::query_as(
+        "SELECT id, name, \
+         to_char(starts_on, 'YYYY-MM-DD') AS starts_on, \
+         to_char(ends_on, 'YYYY-MM-DD') AS ends_on \
+         FROM holidays \
+         WHERE starts_on <= $2::date AND ends_on >= $1::date \
+         ORDER BY starts_on",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *conn)
+    .await?;
+    for holiday in holidays {
+        events.push(CalendarEvent {
+            id: format!("holiday:{}", holiday.id),
+            kind: "holiday".to_owned(),
+            title: holiday.name,
+            starts_at: format!("{}T00:00:00", holiday.starts_on),
+            ends_at: Some(format!("{}T23:59:00", holiday.ends_on)),
+            location: Some("School event".to_owned()),
+            course_code: "Holiday".to_owned(),
+            section_code: String::new(),
+        });
+    }
+
     events.sort_by(|a, b| a.starts_at.cmp(&b.starts_at));
     Ok(events)
 }

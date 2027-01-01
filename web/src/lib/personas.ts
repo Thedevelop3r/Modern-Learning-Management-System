@@ -147,7 +147,9 @@ export const personas: Record<PersonaKey, Persona> = {
     accent: "#F59E0B",
     nav: [
       { label: "Overview", href: "/guardian", icon: DashboardOutlinedIcon },
+      { label: "Calendar", href: "/guardian/calendar", icon: CalendarMonthOutlinedIcon },
       { label: "Mail", href: "/guardian/mail", icon: MailOutlineIcon },
+      { label: "Notifications", href: "/guardian/notifications", icon: NotificationsOutlinedIcon },
     ],
   },
 };
