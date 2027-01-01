@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+hmac.workspace = true
 mlms-config.workspace = true
 mlms-core.workspace = true
 mlms-db.workspace = true
@@ -23,8 +24,10 @@ mlms-secrets.workspace = true
 mlms-storage.workspace = true
 mlms-telemetry.workspace = true
 mlms-tenancy.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true
