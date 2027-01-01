@@ -10,9 +10,8 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
-use figment::Figment;
-use figment::providers::{Env, Serialized};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Development-only secrets. Never valid outside `Environment::Local`.
 const DEV_JWT_SECRET: &str = "mlms-local-dev-only-jwt-secret-change-me-please";
@@ -632,12 +631,38 @@ impl Settings {
         }
     }
 
-    /// Loads and validates settings.
+    /// Loads and validates settings from `MLMS_*` environment variables layered
+    /// over [`Settings::defaults`], using `__` as the nesting separator.
     pub fn load(default_port: u16) -> Result<Self, ConfigError> {
-        let settings: Settings = Figment::from(Serialized::defaults(Self::defaults(default_port)))
-            .merge(Env::prefixed("MLMS_").split("__"))
-            .extract()
+        Self::load_from_vars(default_port, std::env::vars())
+    }
+
+    /// Loads and validates settings from an arbitrary `(key, value)` sequence.
+    /// Keeps environment-overlay logic pure and testable without mutating
+    /// process-global environment variables.
+    pub fn load_from_vars<I, K, V>(default_port: u16, vars: I) -> Result<Self, ConfigError>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        let mut tree = serde_json::to_value(Self::defaults(default_port))
             .map_err(|err| ConfigError(err.to_string()))?;
+
+        for (key, raw_val) in vars {
+            let key = key.as_ref();
+            let Some(stripped) = key.strip_prefix("MLMS_") else {
+                continue;
+            };
+            let path: Vec<String> = stripped.split("__").map(|s| s.to_ascii_lowercase()).collect();
+            if path.is_empty() || path.iter().any(|s| s.is_empty()) {
+                continue;
+            }
+            apply_env_override(&mut tree, &path, key, raw_val.as_ref())?;
+        }
+
+        let settings: Settings =
+            serde_json::from_value(tree).map_err(|err| ConfigError(err.to_string()))?;
         settings.validate()?;
         Ok(settings)
     }
@@ -757,6 +782,94 @@ impl Settings {
     }
 }
 
+fn apply_env_override(
+    tree: &mut Value,
+    path: &[String],
+    env_key: &str,
+    raw_val: &str,
+) -> Result<(), ConfigError> {
+    let mut cursor = tree;
+    for segment in &path[..path.len() - 1] {
+        let Some(obj) = cursor.as_object_mut() else {
+            return Ok(());
+        };
+        let Some(next) = obj.get_mut(segment) else {
+            return Ok(());
+        };
+        cursor = next;
+    }
+    let Some(obj) = cursor.as_object_mut() else {
+        return Ok(());
+    };
+    let leaf = &path[path.len() - 1];
+    let Some(slot) = obj.get_mut(leaf) else {
+        return Ok(());
+    };
+
+    *slot = match slot {
+        Value::Bool(_) => match raw_val.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" => Value::Bool(true),
+            "false" | "0" => Value::Bool(false),
+            _ => {
+                return Err(ConfigError(format!(
+                    "{env_key}: expected boolean (true/false), got {raw_val:?}"
+                )));
+            }
+        },
+        Value::Number(existing) => {
+            if existing.is_u64() {
+                let parsed: u64 = raw_val.trim().parse().map_err(|_| {
+                    ConfigError(format!("{env_key}: expected integer, got {raw_val:?}"))
+                })?;
+                Value::Number(parsed.into())
+            } else if existing.is_i64() {
+                let parsed: i64 = raw_val.trim().parse().map_err(|_| {
+                    ConfigError(format!("{env_key}: expected integer, got {raw_val:?}"))
+                })?;
+                Value::Number(parsed.into())
+            } else {
+                let parsed: f64 = raw_val.trim().parse().map_err(|_| {
+                    ConfigError(format!("{env_key}: expected number, got {raw_val:?}"))
+                })?;
+                let num = serde_json::Number::from_f64(parsed).ok_or_else(|| {
+                    ConfigError(format!("{env_key}: non-finite number {raw_val:?}"))
+                })?;
+                Value::Number(num)
+            }
+        }
+        Value::Array(_) => {
+            let trimmed = raw_val.trim();
+            if trimmed.starts_with('[') {
+                serde_json::from_str::<Value>(trimmed).map_err(|err| {
+                    ConfigError(format!("{env_key}: invalid JSON array: {err}"))
+                })?
+            } else if trimmed.is_empty() {
+                Value::Array(Vec::new())
+            } else {
+                Value::Array(
+                    trimmed
+                        .split(',')
+                        .map(|item| Value::String(item.trim().to_owned()))
+                        .collect(),
+                )
+            }
+        }
+        Value::Null => {
+            if raw_val.is_empty() {
+                Value::Null
+            } else {
+                Value::String(raw_val.to_owned())
+            }
+        }
+        Value::String(_) => Value::String(raw_val.to_owned()),
+        Value::Object(_) => {
+            serde_json::from_str::<Value>(raw_val)
+                .map_err(|err| ConfigError(format!("{env_key}: invalid JSON object: {err}")))?
+        }
+    };
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigError(pub String);
 
@@ -769,59 +882,63 @@ impl std::fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 #[cfg(test)]
-// `figment::Jail` closures must return figment's own (large) error type.
-#[allow(clippy::result_large_err)]
 mod tests {
     use super::*;
 
     #[test]
     fn uses_defaults_without_environment() {
-        figment::Jail::expect_with(|_jail| {
-            let settings = Settings::load(8080).map_err(|e| e.to_string())?;
-            assert_eq!(settings.environment, Environment::Local);
-            assert_eq!(settings.http.port, 8080);
-            Ok(())
-        });
+        let settings =
+            Settings::load_from_vars(8080, std::iter::empty::<(&str, &str)>()).expect("defaults");
+        assert_eq!(settings.environment, Environment::Local);
+        assert_eq!(settings.http.port, 8080);
     }
 
     #[test]
     fn environment_variables_override_nested_keys() {
-        figment::Jail::expect_with(|jail| {
-            jail.set_env("MLMS_ENVIRONMENT", "production");
-            jail.set_env("MLMS_HTTP__PORT", "9000");
-            jail.set_env("MLMS_CONTROL_DATABASE__MAX_CONNECTIONS", "3");
-            jail.set_env(
+        let encryption_key = "11".repeat(32);
+        let vars = [
+            ("MLMS_ENVIRONMENT", "production"),
+            ("MLMS_HTTP__PORT", "9000"),
+            ("MLMS_CONTROL_DATABASE__MAX_CONNECTIONS", "3"),
+            (
                 "MLMS_AUTH__JWT_SECRET",
                 "a-production-secret-that-is-long-enough",
-            );
-            jail.set_env("MLMS_SECRETS__ENCRYPTION_KEY", "11".repeat(32));
-            jail.set_env(
+            ),
+            ("MLMS_SECRETS__ENCRYPTION_KEY", encryption_key.as_str()),
+            (
                 "MLMS_LIVE__ROOM_TOKEN_SECRET",
                 "a-production-room-token-secret-long-enough",
-            );
-            jail.set_env("MLMS_LIVE__TURN_SECRET", "a-production-turn-secret");
-            jail.set_env("MLMS_AUTH__REQUIRE_ADMIN_TWO_FACTOR", "true");
-            jail.set_env("MLMS_LIVE__SFU__ANNOUNCE_IP", "203.0.113.7");
-            jail.set_env(
+            ),
+            ("MLMS_LIVE__TURN_SECRET", "a-production-turn-secret"),
+            ("MLMS_AUTH__REQUIRE_ADMIN_TWO_FACTOR", "true"),
+            ("MLMS_LIVE__SFU__ANNOUNCE_IP", "203.0.113.7"),
+            (
                 "MLMS_PLATFORM_AUTH__JWT_SECRET",
                 "a-production-platform-secret-that-is-long-enough",
-            );
-            jail.set_env(
+            ),
+            (
                 "MLMS_DOMAINS__INTERNAL_TOKEN",
                 "a-production-internal-token-long-enough",
-            );
+            ),
+        ];
 
-            let settings = Settings::load(8080).map_err(|e| e.to_string())?;
-            assert_eq!(settings.environment, Environment::Production);
-            assert!(settings.environment.json_logs());
-            assert_eq!(settings.http.port, 9000);
-            assert_eq!(settings.control_database.max_connections, 3);
-            assert_eq!(
-                settings.live.sfu.announce_ip,
-                Some("203.0.113.7".parse().expect("ip"))
-            );
-            Ok(())
-        });
+        let settings = Settings::load_from_vars(8080, vars).expect("loads overrides");
+        assert_eq!(settings.environment, Environment::Production);
+        assert!(settings.environment.json_logs());
+        assert_eq!(settings.http.port, 9000);
+        assert_eq!(settings.control_database.max_connections, 3);
+        assert_eq!(
+            settings.live.sfu.announce_ip,
+            Some("203.0.113.7".parse().expect("ip"))
+        );
+    }
+
+    #[test]
+    fn bad_env_value_names_the_offending_key() {
+        let err = Settings::load_from_vars(8080, [("MLMS_HTTP__PORT", "not-a-port")])
+            .err()
+            .expect("must fail");
+        assert!(err.0.contains("MLMS_HTTP__PORT"), "{err}");
     }
 
     #[test]
@@ -864,143 +981,128 @@ mod tests {
 
     #[test]
     fn active_fake_mail_outside_local_needs_its_own_secret_and_never_runs_in_production() {
-        figment::Jail::expect_with(|jail| {
-            jail.set_env("MLMS_ENVIRONMENT", "staging");
-            jail.set_env(
+        let encryption_key = "22".repeat(32);
+        let mut vars = vec![
+            ("MLMS_ENVIRONMENT", "staging"),
+            (
                 "MLMS_AUTH__JWT_SECRET",
                 "a-staging-secret-that-is-long-enough-yes",
-            );
-            jail.set_env("MLMS_SECRETS__ENCRYPTION_KEY", "22".repeat(32));
-            jail.set_env(
+            ),
+            ("MLMS_SECRETS__ENCRYPTION_KEY", encryption_key.as_str()),
+            (
                 "MLMS_LIVE__ROOM_TOKEN_SECRET",
                 "a-staging-room-token-secret-long-enough",
-            );
-            jail.set_env("MLMS_LIVE__TURN_SECRET", "a-staging-turn-secret");
-            jail.set_env("MLMS_AUTH__REQUIRE_ADMIN_TWO_FACTOR", "true");
-            jail.set_env("MLMS_LIVE__SFU__ANNOUNCE_IP", "203.0.113.8");
-            jail.set_env(
+            ),
+            ("MLMS_LIVE__TURN_SECRET", "a-staging-turn-secret"),
+            ("MLMS_AUTH__REQUIRE_ADMIN_TWO_FACTOR", "true"),
+            ("MLMS_LIVE__SFU__ANNOUNCE_IP", "203.0.113.8"),
+            (
                 "MLMS_PLATFORM_AUTH__JWT_SECRET",
                 "a-staging-platform-secret-that-is-long-enough",
-            );
-            jail.set_env(
+            ),
+            (
                 "MLMS_DOMAINS__INTERNAL_TOKEN",
                 "a-staging-internal-token-long-enough",
-            );
-            assert!(Settings::load(8081).is_ok(), "inactive: nothing to check");
+            ),
+        ];
+        assert!(
+            Settings::load_from_vars(8081, vars.iter().copied()).is_ok(),
+            "inactive: nothing to check"
+        );
 
-            jail.set_env("MLMS_FAKE_MAIL__ALLOW_OUTSIDE_LOCAL", "true");
-            let err = Settings::load(8081).err().expect("dev secret refused");
-            assert!(err.to_string().contains("fake_mail.jwt_secret"), "{err}");
+        vars.push(("MLMS_FAKE_MAIL__ALLOW_OUTSIDE_LOCAL", "true"));
+        let err = Settings::load_from_vars(8081, vars.iter().copied())
+            .err()
+            .expect("dev secret refused");
+        assert!(err.to_string().contains("fake_mail.jwt_secret"), "{err}");
 
-            jail.set_env(
-                "MLMS_FAKE_MAIL__JWT_SECRET",
-                "a-staging-fake-mail-secret-long-enough",
-            );
-            assert!(Settings::load(8081).is_ok());
+        vars.push((
+            "MLMS_FAKE_MAIL__JWT_SECRET",
+            "a-staging-fake-mail-secret-long-enough",
+        ));
+        assert!(Settings::load_from_vars(8081, vars.iter().copied()).is_ok());
 
-            jail.set_env("MLMS_ENVIRONMENT", "production");
-            let err = Settings::load(8081).err().expect("refused in production");
-            assert!(err.to_string().contains("production"), "{err}");
-            Ok(())
-        });
+        vars[0] = ("MLMS_ENVIRONMENT", "production");
+        let err = Settings::load_from_vars(8081, vars.iter().copied())
+            .err()
+            .expect("refused in production");
+        assert!(err.to_string().contains("production"), "{err}");
     }
 
-    /// `push`'s fields are flat `Option<String>`s specifically so a
-    /// deployment can set them over the environment the same way every
-    /// other setting here is set — confirms that actually round-trips
-    /// rather than assuming it, since an `Option` field defaulting to
-    /// `None` is a different shape to every other environment-overridden
-    /// field in this file, which all default to `Some`/a concrete value.
     #[test]
     fn environment_variables_can_set_push_credentials_from_nothing() {
-        figment::Jail::expect_with(|jail| {
-            jail.set_env("MLMS_PUSH__FCM_PROJECT_ID", "modernlms-prod");
-            jail.set_env(
+        let vars = [
+            ("MLMS_PUSH__FCM_PROJECT_ID", "modernlms-prod"),
+            (
                 "MLMS_PUSH__FCM_CLIENT_EMAIL",
                 "svc@modernlms-prod.iam.gserviceaccount.com",
-            );
-            jail.set_env("MLMS_PUSH__FCM_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----");
-            jail.set_env("MLMS_PUSH__APNS_SANDBOX", "true");
+            ),
+            ("MLMS_PUSH__FCM_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----"),
+            ("MLMS_PUSH__APNS_SANDBOX", "true"),
+        ];
 
-            let settings = Settings::load(8080).map_err(|e| e.to_string())?;
-            assert_eq!(
-                settings.push.fcm_project_id.as_deref(),
-                Some("modernlms-prod")
-            );
-            assert_eq!(
-                settings.push.fcm_client_email.as_deref(),
-                Some("svc@modernlms-prod.iam.gserviceaccount.com")
-            );
-            assert!(settings.push.apns_sandbox);
-            // Nothing set APNs's other fields — they stay unset rather
-            // than picking up FCM's or defaulting to `Some("")`.
-            assert_eq!(settings.push.apns_team_id, None);
-            Ok(())
-        });
+        let settings = Settings::load_from_vars(8080, vars).expect("push creds");
+        assert_eq!(
+            settings.push.fcm_project_id.as_deref(),
+            Some("modernlms-prod")
+        );
+        assert_eq!(
+            settings.push.fcm_client_email.as_deref(),
+            Some("svc@modernlms-prod.iam.gserviceaccount.com")
+        );
+        assert!(settings.push.apns_sandbox);
+        assert_eq!(settings.push.apns_team_id, None);
     }
 
-    /// Same round-trip confirmation as
-    /// `environment_variables_can_set_push_credentials_from_nothing`, for
-    /// `mail.ses`'s own all-optional fields.
     #[test]
     fn environment_variables_can_set_ses_credentials_from_nothing() {
-        figment::Jail::expect_with(|jail| {
-            jail.set_env("MLMS_MAIL__SES__ACCESS_KEY_ID", "AKIAEXAMPLE");
-            jail.set_env("MLMS_MAIL__SES__SECRET_ACCESS_KEY", "secret-example");
-            jail.set_env("MLMS_MAIL__SES__REGION", "eu-west-1");
+        let vars = [
+            ("MLMS_MAIL__SES__ACCESS_KEY_ID", "AKIAEXAMPLE"),
+            ("MLMS_MAIL__SES__SECRET_ACCESS_KEY", "secret-example"),
+            ("MLMS_MAIL__SES__REGION", "eu-west-1"),
+        ];
 
-            let settings = Settings::load(8080).map_err(|e| e.to_string())?;
-            assert_eq!(
-                settings.mail.ses.access_key_id.as_deref(),
-                Some("AKIAEXAMPLE")
-            );
-            assert_eq!(
-                settings.mail.ses.secret_access_key.as_deref(),
-                Some("secret-example")
-            );
-            assert_eq!(settings.mail.ses.region.as_deref(), Some("eu-west-1"));
-            Ok(())
-        });
+        let settings = Settings::load_from_vars(8080, vars).expect("ses creds");
+        assert_eq!(
+            settings.mail.ses.access_key_id.as_deref(),
+            Some("AKIAEXAMPLE")
+        );
+        assert_eq!(
+            settings.mail.ses.secret_access_key.as_deref(),
+            Some("secret-example")
+        );
+        assert_eq!(settings.mail.ses.region.as_deref(), Some("eu-west-1"));
     }
 
-    /// Same round-trip confirmation as
-    /// `environment_variables_can_set_ses_credentials_from_nothing`, for
-    /// `object_storage.kms`'s own all-optional fields.
     #[test]
     fn environment_variables_can_set_kms_credentials_from_nothing() {
-        figment::Jail::expect_with(|jail| {
-            jail.set_env("MLMS_OBJECT_STORAGE__KMS__ACCESS_KEY_ID", "AKIAEXAMPLE");
-            jail.set_env(
-                "MLMS_OBJECT_STORAGE__KMS__SECRET_ACCESS_KEY",
-                "secret-example",
-            );
-            jail.set_env("MLMS_OBJECT_STORAGE__KMS__REGION", "eu-west-1");
+        let vars = [
+            ("MLMS_OBJECT_STORAGE__KMS__ACCESS_KEY_ID", "AKIAEXAMPLE"),
+            ("MLMS_OBJECT_STORAGE__KMS__SECRET_ACCESS_KEY", "secret-example"),
+            ("MLMS_OBJECT_STORAGE__KMS__REGION", "eu-west-1"),
+        ];
 
-            let settings = Settings::load(8080).map_err(|e| e.to_string())?;
-            assert_eq!(
-                settings.object_storage.kms.access_key_id.as_deref(),
-                Some("AKIAEXAMPLE")
-            );
-            assert_eq!(
-                settings.object_storage.kms.secret_access_key.as_deref(),
-                Some("secret-example")
-            );
-            assert_eq!(
-                settings.object_storage.kms.region.as_deref(),
-                Some("eu-west-1")
-            );
-            Ok(())
-        });
+        let settings = Settings::load_from_vars(8080, vars).expect("kms creds");
+        assert_eq!(
+            settings.object_storage.kms.access_key_id.as_deref(),
+            Some("AKIAEXAMPLE")
+        );
+        assert_eq!(
+            settings.object_storage.kms.secret_access_key.as_deref(),
+            Some("secret-example")
+        );
+        assert_eq!(
+            settings.object_storage.kms.region.as_deref(),
+            Some("eu-west-1")
+        );
     }
 
     #[test]
     fn rejects_development_secrets_outside_local() {
-        figment::Jail::expect_with(|jail| {
-            jail.set_env("MLMS_ENVIRONMENT", "staging");
-            let err = Settings::load(8080).err().expect("must be rejected");
-            assert!(err.0.contains("jwt_secret"), "{err}");
-            Ok(())
-        });
+        let err = Settings::load_from_vars(8080, [("MLMS_ENVIRONMENT", "staging")])
+            .err()
+            .expect("must be rejected");
+        assert!(err.0.contains("jwt_secret"), "{err}");
     }
 
     #[test]

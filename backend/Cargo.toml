@@ -44,7 +44,6 @@ base64 = "0.23.1"
 chacha20poly1305 = "0.11.0"
 csv = "1.4.0"
 evalexpr = "13.1.0"
-figment = { version = "0.10.19", features = ["env"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 hickory-resolver = { version = "0.26.3", default-features = false, features = ["system-config", "tokio"] }
 hmac = "0.13.0"
