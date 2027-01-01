@@ -1,0 +1,22 @@
+{
+  "common.loading": "جارٍ التحميل…",
+  "common.retry": "إعادة المحاولة",
+  "common.close": "إغلاق",
+  "common.save": "حفظ",
+  "common.cancel": "إلغاء",
+  "common.language": "اللغة",
+  "shell.notifications": "الإشعارات",
+  "shell.switchToLight": "التبديل إلى الوضع الفاتح",
+  "shell.switchToDark": "التبديل إلى الوضع الداكن",
+  "shell.profilePhoto": "الصورة الشخصية",
+  "shell.workspace": "مساحة عمل {persona}",
+  "shell.switchPersona": "تبديل الدور",
+  "students.overview.title": "نظرة عامة للطالب",
+  "students.overview.subtitle": "مقرراتك والمواعيد القادمة ورصيد الرسوم.",
+  "students.overview.enrolledCourses": "المقررات المسجلة",
+  "students.overview.upcomingDeadlines": "المواعيد القادمة",
+  "students.overview.unpaidInvoices": "الفواتير غير المدفوعة",
+  "students.overview.recentAnnouncements": "أحدث الإعلانات",
+  "students.calendar.title": "التقويم",
+  "students.calendar.subtitle": "الحصص ومواعيد الواجبات والاختبارات والامتحانات — من 30 يومًا مضت إلى 180 يومًا قادمًا."
+}

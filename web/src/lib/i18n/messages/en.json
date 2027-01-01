@@ -1,0 +1,22 @@
+{
+  "common.loading": "Loading…",
+  "common.retry": "Retry",
+  "common.close": "Close",
+  "common.save": "Save",
+  "common.cancel": "Cancel",
+  "common.language": "Language",
+  "shell.notifications": "Notifications",
+  "shell.switchToLight": "Switch to light mode",
+  "shell.switchToDark": "Switch to dark mode",
+  "shell.profilePhoto": "Profile photo",
+  "shell.workspace": "{persona} workspace",
+  "shell.switchPersona": "Switch persona",
+  "students.overview.title": "Student overview",
+  "students.overview.subtitle": "Your courses, upcoming deadlines, and fee balance.",
+  "students.overview.enrolledCourses": "Enrolled courses",
+  "students.overview.upcomingDeadlines": "Upcoming deadlines",
+  "students.overview.unpaidInvoices": "Unpaid invoices",
+  "students.overview.recentAnnouncements": "Recent announcements",
+  "students.calendar.title": "Calendar",
+  "students.calendar.subtitle": "Classes, assignment and quiz deadlines, live classes, and exams — 30 days back to 180 days ahead."
+}

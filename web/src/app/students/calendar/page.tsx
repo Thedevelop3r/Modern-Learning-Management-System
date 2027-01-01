@@ -1,11 +1,14 @@
 "use client";
 
 import CalendarPageView from "@/components/calendar/CalendarPageView";
+import { useI18n } from "@/lib/i18n";
 
 export default function StudentCalendarPage() {
+  const { t } = useI18n();
   return (
     <CalendarPageView
-      subtitle="Classes, assignment and quiz deadlines, live classes, and exams — 30 days back to 180 days ahead."
+      title={t("students.calendar.title")}
+      subtitle={t("students.calendar.subtitle")}
       filterKinds={["class", "live_session", "assignment", "quiz", "exam"]}
     />
   );

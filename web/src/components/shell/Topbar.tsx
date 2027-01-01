@@ -7,6 +7,8 @@ import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import IconButton from "@mui/material/IconButton";
@@ -16,8 +18,10 @@ import LightModeOutlinedIcon from "@mui/icons-material/LightModeOutlined";
 import NotificationsNoneOutlinedIcon from "@mui/icons-material/NotificationsNoneOutlined";
 import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
 import DeleteOutlineOutlinedIcon from "@mui/icons-material/DeleteOutlineOutlined";
+import TranslateOutlinedIcon from "@mui/icons-material/TranslateOutlined";
 import UserAvatar from "@/components/ui/UserAvatar";
 import { useColorMode } from "@/theme/ThemeRegistry";
+import { SUPPORTED_UI_LOCALES, UI_LOCALE_LABELS, useI18n } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
@@ -27,9 +31,11 @@ import type { Persona } from "@/lib/personas";
 
 export default function Topbar({ persona, title }: { persona: Persona; title: string }) {
   const { mode, toggle } = useColorMode();
+  const { locale, setLocale, t } = useI18n();
   const { me, accessToken } = useAuth();
   const { showToast } = useToast();
   const [photoDialogOpen, setPhotoDialogOpen] = useState(false);
+  const [langAnchor, setLangAnchor] = useState<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [avatarVersion, setAvatarVersion] = useState(0);
 
@@ -98,20 +104,47 @@ export default function Topbar({ persona, title }: { persona: Persona; title: st
           {title}
         </Typography>
         <Typography variant="caption" color="text.secondary">
-          {persona.label} workspace
+          {t("shell.workspace", { persona: persona.label })}
         </Typography>
       </Stack>
 
       <Stack direction="row" alignItems="center" spacing={1}>
-        <Tooltip title="Notifications">
-          <IconButton size="small" aria-label="Notifications">
+        <Tooltip title={t("common.language")}>
+          <IconButton
+            size="small"
+            aria-label={t("common.language")}
+            onClick={(e) => setLangAnchor(e.currentTarget)}
+          >
+            <TranslateOutlinedIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        <Menu
+          anchorEl={langAnchor}
+          open={Boolean(langAnchor)}
+          onClose={() => setLangAnchor(null)}
+        >
+          {SUPPORTED_UI_LOCALES.map((code) => (
+            <MenuItem
+              key={code}
+              selected={locale === code}
+              onClick={() => {
+                setLocale(code);
+                setLangAnchor(null);
+              }}
+            >
+              {UI_LOCALE_LABELS[code]}
+            </MenuItem>
+          ))}
+        </Menu>
+        <Tooltip title={t("shell.notifications")}>
+          <IconButton size="small" aria-label={t("shell.notifications")}>
             <NotificationsNoneOutlinedIcon fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"}>
+        <Tooltip title={mode === "dark" ? t("shell.switchToLight") : t("shell.switchToDark")}>
           <IconButton
             size="small"
-            aria-label={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            aria-label={mode === "dark" ? t("shell.switchToLight") : t("shell.switchToDark")}
             onClick={toggle}
           >
             {mode === "dark" ? (
@@ -122,10 +155,10 @@ export default function Topbar({ persona, title }: { persona: Persona; title: st
           </IconButton>
         </Tooltip>
         <Box sx={{ width: 1, height: 24, bgcolor: "divider", mx: 0.5 }} />
-        <Tooltip title={accessToken ? "Profile photo" : displayName}>
+        <Tooltip title={accessToken ? t("shell.profilePhoto") : displayName}>
           <IconButton
             size="small"
-            aria-label="Profile photo"
+            aria-label={t("shell.profilePhoto")}
             onClick={() => {
               if (accessToken) setPhotoDialogOpen(true);
             }}
