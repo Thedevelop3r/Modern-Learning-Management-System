@@ -94,7 +94,7 @@ export default function Topbar({ persona, title }: { persona: Persona; title: st
       })}
     >
       <Stack>
-        <Typography variant="h6" sx={{ fontWeight: 700 }}>
+        <Typography component="h1" variant="h6" sx={{ fontWeight: 700 }}>
           {title}
         </Typography>
         <Typography variant="caption" color="text.secondary">

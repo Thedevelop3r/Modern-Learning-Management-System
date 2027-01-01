@@ -56,17 +56,43 @@ export default function AppShell({
 
   return (
     <Box sx={{ display: "flex", minHeight: "100dvh" }}>
+      <Box
+        component="a"
+        href="#main-content"
+        sx={{
+          position: "absolute",
+          left: -9999,
+          "&:focus": {
+            position: "fixed",
+            top: 8,
+            left: 8,
+            zIndex: 1400,
+            px: 2,
+            py: 1,
+            borderRadius: 1,
+            bgcolor: "primary.main",
+            color: "primary.contrastText",
+            textDecoration: "none",
+            fontWeight: 600,
+          },
+        }}
+      >
+        Skip to main content
+      </Box>
       <AuroraBackground />
       <Sidebar persona={persona} />
       <Box sx={{ flexGrow: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
         <Topbar persona={persona} title={title} />
         <Box
+          id="main-content"
           component="main"
+          tabIndex={-1}
           sx={{
             flexGrow: 1,
             p: { xs: 2, md: 3 },
             pb: { xs: 9, md: 3 },
             animation: "fade-up 420ms ease both",
+            "&:focus": { outline: "none" },
           }}
         >
           {status === "authenticated" ? (
@@ -89,6 +115,8 @@ export default function AppShell({
       </Box>
 
       <Paper
+        component="nav"
+        aria-label="Mobile navigation"
         elevation={0}
         sx={{
           display: { xs: "block", md: "none" },

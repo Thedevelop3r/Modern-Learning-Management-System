@@ -27,6 +27,7 @@ export default function Sidebar({ persona }: { persona: Persona }) {
   return (
     <Box
       component="nav"
+      aria-label={`${persona.label} navigation`}
       sx={(theme) => ({
         width: 260,
         flexShrink: 0,
@@ -42,6 +43,7 @@ export default function Sidebar({ persona }: { persona: Persona }) {
     >
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{ px: 1, py: 1.5, mb: 2 }}>
         <Box
+          aria-hidden="true"
           sx={{
             width: 34,
             height: 34,
@@ -72,6 +74,7 @@ export default function Sidebar({ persona }: { persona: Persona }) {
             <Box key={item.href} sx={{ position: "relative" }}>
               {active && (
                 <Box
+                  aria-hidden="true"
                   sx={{
                     position: "absolute",
                     inset: 0,
@@ -85,6 +88,7 @@ export default function Sidebar({ persona }: { persona: Persona }) {
               )}
               <Link
                 href={item.href}
+                aria-current={active ? "page" : undefined}
                 style={{ textDecoration: "none", display: "block", position: "relative", zIndex: 1 }}
               >
                 <Stack
@@ -100,7 +104,10 @@ export default function Sidebar({ persona }: { persona: Persona }) {
                     "&:hover": { color: "text.primary" },
                   }}
                 >
-                  <ItemIcon sx={{ fontSize: 20, color: active ? persona.accent : "inherit" }} />
+                  <ItemIcon
+                    aria-hidden="true"
+                    sx={{ fontSize: 20, color: active ? persona.accent : "inherit" }}
+                  />
                   <Typography variant="body2" sx={{ fontWeight: active ? 600 : 500 }}>
                     {item.label}
                   </Typography>
