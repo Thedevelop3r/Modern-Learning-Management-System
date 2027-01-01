@@ -176,6 +176,9 @@ impl Provisioner {
                 if let Err(err) = self.recheck_domains().await {
                     tracing::error!("re-checking custom domains failed: {err:#}");
                 }
+                if let Err(err) = self.recheck_mail_domains().await {
+                    tracing::error!("re-checking sending domains failed: {err:#}");
+                }
             }
             let processed = match self.run_once().await {
                 Ok(processed) => processed,
@@ -269,6 +272,118 @@ impl Provisioner {
                             events.publish_domain_changed(&hostname).await;
                         }
                     }
+                }
+            }
+        }
+        Ok(report)
+    }
+
+    /// Re-checks DNS records (SPF, DMARC, and DKIM TXT when not SES-managed)
+    /// for verified and misconfigured sending domains that are due. Marks a
+    /// domain `misconfigured` after `domains.max_failed_checks` consecutive
+    /// failures so outgoing mail falls back to the platform address.
+    pub async fn recheck_mail_domains(&self) -> anyhow::Result<DomainRecheck> {
+        #[derive(sqlx::FromRow)]
+        struct MailDomainRow {
+            id: Uuid,
+            domain: String,
+            status: String,
+            dkim_selector: String,
+            dkim_token: String,
+            dkim_tokens: Option<Vec<String>>,
+        }
+        let due: Vec<MailDomainRow> = sqlx::query_as(
+            "SELECT id, domain, status, dkim_selector, dkim_token, dkim_tokens \
+             FROM mail_domains \
+             WHERE status IN ('verified', 'misconfigured') \
+               AND (last_checked_at IS NULL \
+                    OR last_checked_at <= now() - make_interval(secs => $1)) \
+             ORDER BY last_checked_at NULLS FIRST LIMIT 200",
+        )
+        .bind(self.domains.recheck_interval_secs as f64)
+        .fetch_all(&self.control)
+        .await
+        .context("listing mail domains due for a check")?;
+
+        let mut report = DomainRecheck::default();
+        for row in due {
+            report.checked += 1;
+            let spf_ok = self
+                .verifier
+                .txt_records(&row.domain)
+                .await
+                .map(|records| {
+                    records
+                        .iter()
+                        .any(|r| r.starts_with("v=spf1") && r.contains("spf.modernlms.app"))
+                })
+                .unwrap_or(false);
+            let dmarc_ok = self
+                .verifier
+                .txt_records(&format!("_dmarc.{}", row.domain))
+                .await
+                .map(|records| records.iter().any(|r| r.starts_with("v=DMARC1")))
+                .unwrap_or(false);
+            let dkim_ok = if row.dkim_tokens.is_some() {
+                // SES-managed Easy DKIM CNAMEs are verified via SES; keep passing
+                // here when DNS SPF/DMARC remain healthy.
+                true
+            } else {
+                self.verifier
+                    .txt_records(&format!("{}._domainkey.{}", row.dkim_selector, row.domain))
+                    .await
+                    .map(|records| records.iter().any(|r| r.contains(&row.dkim_token)))
+                    .unwrap_or(false)
+            };
+
+            let mut missing = Vec::new();
+            if !dkim_ok {
+                missing.push("DKIM");
+            }
+            if !spf_ok {
+                missing.push("SPF");
+            }
+            if !dmarc_ok {
+                missing.push("DMARC");
+            }
+
+            if missing.is_empty() {
+                sqlx::query(
+                    "UPDATE mail_domains \
+                     SET status = 'verified', last_checked_at = now(), \
+                         check_error = NULL, failed_checks = 0, updated_at = now() \
+                     WHERE id = $1",
+                )
+                .bind(row.id)
+                .execute(&self.control)
+                .await?;
+                if row.status == "misconfigured" {
+                    report.restored += 1;
+                    tracing::info!(domain = %row.domain, "sending domain verified again");
+                }
+            } else {
+                let err_msg = format!("Missing or invalid DNS record(s): {}", missing.join(", "));
+                let new_status: String = sqlx::query_scalar(
+                    "UPDATE mail_domains \
+                     SET last_checked_at = now(), check_error = $2, \
+                         failed_checks = failed_checks + 1, \
+                         status = CASE WHEN failed_checks + 1 >= $3 \
+                             THEN 'misconfigured' ELSE status END, \
+                         updated_at = now() \
+                     WHERE id = $1 RETURNING status",
+                )
+                .bind(row.id)
+                .bind(&err_msg)
+                .bind(self.domains.max_failed_checks)
+                .fetch_one(&self.control)
+                .await?;
+                if row.status == "verified" && new_status == "misconfigured" {
+                    report.disabled += 1;
+                    tracing::warn!(
+                        domain = %row.domain,
+                        error = %err_msg,
+                        "sending domain failed checks; falling back to platform address"
+                    );
                 }
             }
         }

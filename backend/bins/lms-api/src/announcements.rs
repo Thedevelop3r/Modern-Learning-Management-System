@@ -382,9 +382,15 @@ async fn create_announcement(
     tx.commit().await?;
 
     if body.scope_type == "section" {
+        let from = crate::mail_sender::sending_address(
+            &state.control,
+            access.user.tenant.record.context.tenant_id.as_uuid(),
+        )
+        .await;
         notify_section(
             access.db(),
             &state.mailer,
+            from.as_deref(),
             &state.pusher,
             body.scope_id.expect("checked above"),
             &title,
@@ -415,6 +421,7 @@ async fn create_announcement(
 async fn notify_section(
     tenant_db: &sqlx::PgPool,
     mailer: &mlms_mail::Mailer,
+    from: Option<&str>,
     pusher: &mlms_push::Pusher,
     section_id: Uuid,
     title: &str,
@@ -444,7 +451,7 @@ async fn notify_section(
                 subject: format!("Announcement: {title}"),
                 text: body.to_owned(),
             };
-            if let Err(err) = mailer.send(message).await {
+            if let Err(err) = mailer.send_as(message, from).await {
                 tracing::warn!(error = %err, email, "sending an announcement email failed");
             }
         }

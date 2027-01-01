@@ -344,6 +344,7 @@ async fn delete_mail_domain(
         .bind(tenant)
         .execute(&state.control)
         .await?;
+    crate::mail_sender::invalidate(tenant);
     if let (Some(ses), Some(tokens)) = (&state.ses, &row.dkim_tokens)
         && !tokens.is_empty()
         && let Err(err) = ses.delete_email_identity(&row.domain).await
@@ -445,18 +446,20 @@ async fn verify_mail_domain(
         .bind(err.to_string())
         .execute(&state.control)
         .await?;
+        crate::mail_sender::invalidate(tenant);
         return Err(ApiError::Unprocessable(err.to_string()));
     }
 
     let verified: MailDomainRow = sqlx::query_as(concat!(
         "UPDATE mail_domains SET status = 'verified', \
          verified_at = coalesce(verified_at, now()), last_checked_at = now(), \
-         check_error = NULL WHERE organization_id = $1 RETURNING ",
+         check_error = NULL, failed_checks = 0 WHERE organization_id = $1 RETURNING ",
         mail_domain_columns!()
     ))
     .bind(tenant)
     .fetch_one(&state.control)
     .await?;
+    crate::mail_sender::invalidate(tenant);
     if row.status != "verified" {
         audit_mail_domain(
             &access,

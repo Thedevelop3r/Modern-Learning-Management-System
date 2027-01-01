@@ -189,10 +189,13 @@ impl Worker {
             if let Err(err) = self.schedule_fee_reminders(&pool, &timezone).await {
                 tracing::error!(%tenant_id, "scheduling fee reminders failed: {err:#}");
             }
+            let from = self.sending_address(tenant_id).await;
             match mlms_jobs::claim_next(&pool, ASSIGNMENT_DUE_REMINDER).await {
                 Ok(Some(job)) => {
                     processed_any = true;
-                    let result = self.process_assignment_reminder(&pool, &job).await;
+                    let result = self
+                        .process_assignment_reminder(&pool, &job, from.as_deref())
+                        .await;
                     self.finish_job(&pool, tenant_id, &job, result).await;
                 }
                 Ok(None) => {}
@@ -201,7 +204,9 @@ impl Worker {
             match mlms_jobs::claim_next(&pool, CLASS_REMINDER).await {
                 Ok(Some(job)) => {
                     processed_any = true;
-                    let result = self.process_class_reminder(&pool, &job).await;
+                    let result = self
+                        .process_class_reminder(&pool, &job, from.as_deref())
+                        .await;
                     self.finish_job(&pool, tenant_id, &job, result).await;
                 }
                 Ok(None) => {}
@@ -210,7 +215,9 @@ impl Worker {
             match mlms_jobs::claim_next(&pool, MEETING_REMINDER).await {
                 Ok(Some(job)) => {
                     processed_any = true;
-                    let result = self.process_meeting_reminder(&pool, &job).await;
+                    let result = self
+                        .process_meeting_reminder(&pool, &job, from.as_deref())
+                        .await;
                     self.finish_job(&pool, tenant_id, &job, result).await;
                 }
                 Ok(None) => {}
@@ -219,7 +226,9 @@ impl Worker {
             match mlms_jobs::claim_next(&pool, FEE_REMINDER).await {
                 Ok(Some(job)) => {
                     processed_any = true;
-                    let result = self.process_fee_reminder(&pool, &job).await;
+                    let result = self
+                        .process_fee_reminder(&pool, &job, from.as_deref())
+                        .await;
                     self.finish_job(&pool, tenant_id, &job, result).await;
                 }
                 Ok(None) => {}
@@ -244,6 +253,20 @@ impl Worker {
             }
         }
         Ok(processed_any)
+    }
+
+    async fn sending_address(&self, tenant_id: Uuid) -> Option<String> {
+        let domain: Option<String> = sqlx::query_scalar(
+            "SELECT domain FROM mail_domains WHERE organization_id = $1 AND status = 'verified'",
+        )
+        .bind(tenant_id)
+        .fetch_optional(&self.control)
+        .await
+        .unwrap_or_else(|err| {
+            tracing::warn!(%tenant_id, "looking up sending domain failed: {err}");
+            None
+        });
+        domain.map(|domain| format!("no-reply@{domain}"))
     }
 
     /// Completes or records the failure of a just-processed job — the
@@ -300,6 +323,7 @@ impl Worker {
         &self,
         pool: &PgPool,
         job: &mlms_jobs::Job,
+        from: Option<&str>,
     ) -> anyhow::Result<()> {
         #[derive(Deserialize)]
         struct Payload {
@@ -358,11 +382,14 @@ impl Worker {
             .await
                 && let Err(err) = self
                     .mailer
-                    .send(mlms_mail::Email {
-                        to: student.email.clone(),
-                        subject: subject.clone(),
-                        text: body.clone(),
-                    })
+                    .send_as(
+                        mlms_mail::Email {
+                            to: student.email.clone(),
+                            subject: subject.clone(),
+                            text: body.clone(),
+                        },
+                        from,
+                    )
                     .await
             {
                 // Matches announcements.rs::notify_section's own treatment
@@ -441,6 +468,7 @@ impl Worker {
         &self,
         pool: &PgPool,
         job: &mlms_jobs::Job,
+        from: Option<&str>,
     ) -> anyhow::Result<()> {
         #[derive(Deserialize)]
         struct Payload {
@@ -504,11 +532,11 @@ impl Worker {
                 .await
                 && let Err(err) = self
                     .mailer
-                    .send(mlms_mail::Email {
+                    .send_as(mlms_mail::Email {
                         to: student.email.clone(),
                         subject: subject.clone(),
                         text: body.clone(),
-                    })
+                    }, from)
                     .await
             {
                 // Matches process_assignment_reminder's own treatment of its
@@ -568,6 +596,7 @@ impl Worker {
         &self,
         pool: &PgPool,
         job: &mlms_jobs::Job,
+        from: Option<&str>,
     ) -> anyhow::Result<()> {
         #[derive(Deserialize)]
         struct Payload {
@@ -618,11 +647,11 @@ impl Worker {
             .await
                 && let Err(err) = self
                     .mailer
-                    .send(mlms_mail::Email {
+                    .send_as(mlms_mail::Email {
                         to: participant.email.clone(),
                         subject: subject.clone(),
                         text: body.clone(),
-                    })
+                    }, from)
                     .await
             {
                 // Matches process_assignment_reminder's/process_class_reminder's
@@ -712,6 +741,7 @@ impl Worker {
         &self,
         pool: &PgPool,
         job: &mlms_jobs::Job,
+        from: Option<&str>,
     ) -> anyhow::Result<()> {
         #[derive(Deserialize)]
         struct Payload {
@@ -811,11 +841,11 @@ impl Worker {
                 .await
                 && let Err(err) = self
                     .mailer
-                    .send(mlms_mail::Email {
+                    .send_as(mlms_mail::Email {
                         to: email.to_owned(),
                         subject: subject.clone(),
                         text: body.clone(),
-                    })
+                    }, from)
                     .await
             {
                 tracing::warn!(
