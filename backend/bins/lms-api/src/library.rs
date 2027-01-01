@@ -96,6 +96,10 @@ async fn fetch_item(conn: &mut PgConnection, id: Uuid) -> Result<LibraryItem, Ap
 pub struct ItemQuery {
     /// Case-insensitive substring match against title or author.
     pub q: Option<String>,
+    /// Maximum rows to return (default 50, max 200).
+    pub limit: Option<i64>,
+    /// Row offset for pagination (default 0).
+    pub offset: Option<i64>,
 }
 
 /// The catalogue. Open to any signed-in user -- browsing the library
@@ -106,21 +110,49 @@ pub struct ItemQuery {
     tag = "library",
     security(("bearer" = [])),
     params(ItemQuery),
-    responses((status = 200, description = "Catalogue, by title", body = [LibraryItem]))
+    responses((status = 200, description = "Catalogue, by title (total matching count in X-Total-Count header)", body = [LibraryItem]))
 )]
 async fn list_items(
     access: Access,
     Query(query): Query<ItemQuery>,
-) -> Result<Json<Vec<LibraryItem>>, ApiError> {
-    let pattern = query.q.as_deref().map(|q| format!("%{}%", q.trim()));
-    Ok(Json(
-        sqlx::query_as(item_select!(
-            "WHERE $1::text IS NULL OR title ILIKE $1 OR author ILIKE $1 ORDER BY title"
-        ))
-        .bind(pattern)
-        .fetch_all(access.db())
-        .await?,
+) -> Result<(axum::http::HeaderMap, Json<Vec<LibraryItem>>), ApiError> {
+    let pattern = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(|q| format!("%{q}%"));
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let offset = query.offset.unwrap_or(0).max(0);
+
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM library_items \
+         WHERE $1::text IS NULL OR title ILIKE $1 OR author ILIKE $1",
+    )
+    .bind(&pattern)
+    .fetch_one(access.db())
+    .await?;
+
+    let items: Vec<LibraryItem> = sqlx::query_as(item_select!(
+        "WHERE $1::text IS NULL OR title ILIKE $1 OR author ILIKE $1 \
+         ORDER BY title LIMIT $2 OFFSET $3"
     ))
+    .bind(&pattern)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(access.db())
+    .await?;
+
+    let mut headers = axum::http::HeaderMap::new();
+    if let Ok(val) = axum::http::HeaderValue::from_str(&total.to_string()) {
+        headers.insert(axum::http::HeaderName::from_static("x-total-count"), val);
+    }
+    headers.insert(
+        axum::http::header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        axum::http::HeaderValue::from_static("X-Total-Count"),
+    );
+
+    Ok((headers, Json(items)))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -486,6 +518,10 @@ async fn return_loan(access: Access, Path(id): Path<Uuid>) -> Result<Json<Loan>,
 pub struct LoanQuery {
     /// `open` or `returned`; omit for both.
     pub status: Option<String>,
+    /// Maximum rows to return (default 50, max 200).
+    pub limit: Option<i64>,
+    /// Row offset for pagination (default 0).
+    pub offset: Option<i64>,
 }
 
 #[utoipa::path(
@@ -495,29 +531,51 @@ pub struct LoanQuery {
     security(("bearer" = [])),
     params(LoanQuery),
     responses(
-        (status = 200, description = "Loans, most recently issued first", body = [Loan]),
+        (status = 200, description = "Loans, most recently issued first (total matching count in X-Total-Count header)", body = [Loan]),
         (status = 403, description = "Missing library.manage", body = ProblemDetails)
     )
 )]
 async fn list_loans(
     access: Access,
     Query(query): Query<LoanQuery>,
-) -> Result<Json<Vec<Loan>>, ApiError> {
+) -> Result<(axum::http::HeaderMap, Json<Vec<Loan>>), ApiError> {
     require_manage(&access)?;
     let open = match query.status.as_deref() {
         Some("open") => Some(true),
         Some("returned") => Some(false),
         _ => None,
     };
-    Ok(Json(
-        sqlx::query_as(loan_select!(
-            "WHERE $1::boolean IS NULL OR (l.returned_at IS NULL) = $1 \
-             ORDER BY l.issued_at DESC"
-        ))
-        .bind(open)
-        .fetch_all(access.db())
-        .await?,
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let offset = query.offset.unwrap_or(0).max(0);
+
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM library_loans l \
+         WHERE $1::boolean IS NULL OR (l.returned_at IS NULL) = $1",
+    )
+    .bind(open)
+    .fetch_one(access.db())
+    .await?;
+
+    let loans: Vec<Loan> = sqlx::query_as(loan_select!(
+        "WHERE $1::boolean IS NULL OR (l.returned_at IS NULL) = $1 \
+         ORDER BY l.issued_at DESC LIMIT $2 OFFSET $3"
     ))
+    .bind(open)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(access.db())
+    .await?;
+
+    let mut headers = axum::http::HeaderMap::new();
+    if let Ok(val) = axum::http::HeaderValue::from_str(&total.to_string()) {
+        headers.insert(axum::http::HeaderName::from_static("x-total-count"), val);
+    }
+    headers.insert(
+        axum::http::header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        axum::http::HeaderValue::from_static("X-Total-Count"),
+    );
+
+    Ok((headers, Json(loans)))
 }
 
 /// The signed-in student's own loans, most recently issued first.

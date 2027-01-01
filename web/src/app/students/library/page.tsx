@@ -12,7 +12,7 @@ import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
-import { listItems, myLoans } from "@/lib/api/library";
+import { listItemsPage, myLoans } from "@/lib/api/library";
 import type { LibraryItem, Loan } from "@/lib/api/types";
 
 const loanColumns: DataTableColumn<Loan>[] = [
@@ -34,6 +34,8 @@ const loanColumns: DataTableColumn<Loan>[] = [
 export default function StudentLibraryPage() {
   const { accessToken } = useAuth();
   const [q, setQ] = useState("");
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
 
   const loansQuery = useQuery({
     queryKey: ["my-library-loans", accessToken],
@@ -42,8 +44,13 @@ export default function StudentLibraryPage() {
   });
 
   const itemsQuery = useQuery({
-    queryKey: ["library-items", accessToken, q],
-    queryFn: () => listItems(clientApiOrigin(), accessToken as string, q || undefined),
+    queryKey: ["library-items", accessToken, q, page, pageSize],
+    queryFn: () =>
+      listItemsPage(clientApiOrigin(), accessToken as string, {
+        q: q || undefined,
+        limit: pageSize,
+        offset: page * pageSize,
+      }),
     enabled: !!accessToken,
   });
 
@@ -107,18 +114,33 @@ export default function StudentLibraryPage() {
             size="small"
             placeholder="Search title or author"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setPage(0);
+            }}
             sx={{ width: 240 }}
           />
         </Stack>
         <DataTable
           columns={catalogueColumns}
-          rows={itemsQuery.data}
+          rows={itemsQuery.data?.items}
           rowKey={(i) => i.id}
           isLoading={itemsQuery.isPending}
+          isFetching={itemsQuery.isFetching && !itemsQuery.isPending}
           error={itemsQuery.error as Error | null}
           onRetry={() => itemsQuery.refetch()}
           emptyMessage="No catalogue items match this search."
+          pagination={{
+            mode: "offset",
+            page,
+            pageSize,
+            total: itemsQuery.data?.total ?? 0,
+            onPageChange: setPage,
+            onPageSizeChange: (nextSize) => {
+              setPageSize(nextSize);
+              setPage(0);
+            },
+          }}
         />
       </GlassCard>
     </Stack>

@@ -21,7 +21,7 @@ import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
-import { createItem, deleteItem, issueItem, listItems, listLoans, returnLoan } from "@/lib/api/library";
+import { createItem, deleteItem, issueItem, listItemsPage, listLoansPage, returnLoan } from "@/lib/api/library";
 import { listStudents } from "@/lib/api/students";
 import { ApiError } from "@/lib/api/http";
 import type { LibraryItem, LibraryItemKind, Loan } from "@/lib/api/types";
@@ -116,9 +116,18 @@ function CatalogueSection() {
     digitalUrl: "",
   });
 
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
+
   const itemsQuery = useQuery({
-    queryKey: ["library-items", accessToken],
-    queryFn: () => listItems(clientApiOrigin(), accessToken as string),
+    queryKey: ["library-items", accessToken, q, page, pageSize],
+    queryFn: () =>
+      listItemsPage(clientApiOrigin(), accessToken as string, {
+        q: q || undefined,
+        limit: pageSize,
+        offset: page * pageSize,
+      }),
     enabled: !!accessToken,
   });
 
@@ -189,23 +198,47 @@ function CatalogueSection() {
 
   return (
     <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2} sx={{ mb: 2 }}>
         <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
           Catalogue
         </Typography>
-        <Button size="small" startIcon={<AddOutlinedIcon />} onClick={() => setDialogOpen(true)}>
-          Add
-        </Button>
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          <TextField
+            size="small"
+            placeholder="Search title or author"
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setPage(0);
+            }}
+            sx={{ width: 220 }}
+          />
+          <Button size="small" startIcon={<AddOutlinedIcon />} onClick={() => setDialogOpen(true)}>
+            Add
+          </Button>
+        </Stack>
       </Stack>
 
       <DataTable
         columns={columns}
-        rows={itemsQuery.data}
+        rows={itemsQuery.data?.items}
         rowKey={(i) => i.id}
         isLoading={itemsQuery.isPending}
+        isFetching={itemsQuery.isFetching && !itemsQuery.isPending}
         error={itemsQuery.error as Error | null}
         onRetry={() => itemsQuery.refetch()}
         emptyMessage="No catalogue items yet."
+        pagination={{
+          mode: "offset",
+          page,
+          pageSize,
+          total: itemsQuery.data?.total ?? 0,
+          onPageChange: setPage,
+          onPageSizeChange: (nextSize) => {
+            setPageSize(nextSize);
+            setPage(0);
+          },
+        }}
       />
 
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} fullWidth maxWidth="xs">
@@ -289,10 +322,17 @@ function LoansSection() {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<"" | "open" | "returned">("open");
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
 
   const loansQuery = useQuery({
-    queryKey: ["library-loans", accessToken, status],
-    queryFn: () => listLoans(clientApiOrigin(), accessToken as string, status || undefined),
+    queryKey: ["library-loans", accessToken, status, page, pageSize],
+    queryFn: () =>
+      listLoansPage(clientApiOrigin(), accessToken as string, {
+        status: status || undefined,
+        limit: pageSize,
+        offset: page * pageSize,
+      }),
     enabled: !!accessToken,
   });
 
@@ -351,7 +391,10 @@ function LoansSection() {
           select
           size="small"
           value={status}
-          onChange={(e) => setStatus(e.target.value as "" | "open" | "returned")}
+          onChange={(e) => {
+            setStatus(e.target.value as "" | "open" | "returned");
+            setPage(0);
+          }}
           sx={{ width: 160 }}
         >
           <MenuItem value="open">Open</MenuItem>
@@ -362,12 +405,24 @@ function LoansSection() {
 
       <DataTable
         columns={columns}
-        rows={loansQuery.data}
+        rows={loansQuery.data?.items}
         rowKey={(l) => l.id}
         isLoading={loansQuery.isPending}
+        isFetching={loansQuery.isFetching && !loansQuery.isPending}
         error={loansQuery.error as Error | null}
         onRetry={() => loansQuery.refetch()}
         emptyMessage="No loans match this filter."
+        pagination={{
+          mode: "offset",
+          page,
+          pageSize,
+          total: loansQuery.data?.total ?? 0,
+          onPageChange: setPage,
+          onPageSizeChange: (nextSize) => {
+            setPageSize(nextSize);
+            setPage(0);
+          },
+        }}
       />
     </GlassCard>
   );
