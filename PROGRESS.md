@@ -34,7 +34,7 @@ checked against a real service · ⬜ not started
 | Sending email from a school's own domain | ✅ | Shared cached sender lookup across all email paths and periodic DNS recheck in provisioner |
 | Cloud integrations (Amazon SES, Firebase, Apple push) | 🟡 | Written and unit-tested, never run against real accounts |
 | Browser end-to-end tests | ✅ | Playwright suite in `web/e2e/` covering all portals and live-class smoke tests |
-| Production deployment (Kubernetes, Terraform) | ⬜ | Docker Compose only |
+| Production deployment (Kubernetes, Terraform) | ✅ | Helm chart (`infra/helm/modern-lms`) and AWS Terraform example (`infra/terraform/aws`) |
 
 ---
 
