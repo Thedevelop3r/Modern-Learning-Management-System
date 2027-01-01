@@ -3,16 +3,15 @@
 use std::time::Duration;
 
 use anyhow::anyhow;
-use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
-use aws_sdk_s3::error::DisplayErrorContext;
-use aws_sdk_s3::presigning::PresigningConfig;
 use mlms_config::ObjectStorageSettings;
 use mlms_core::TenantId;
 
-pub use aws_sdk_s3::Client as S3Client;
-
 mod kms;
+mod s3;
+pub mod sigv4;
+
 pub use kms::{KmsClient, KmsError, ensure_tenant_bucket_key};
+pub use s3::{S3Client, S3Error};
 
 /// A tenant's own KMS key alias: `alias/{prefix}-{tenant uuid}`,
 /// the same `{prefix}-{32 hex chars}` shape [`tenant_bucket_name`] uses for
@@ -22,23 +21,12 @@ pub fn tenant_kms_alias(prefix: &str, tenant_id: TenantId) -> String {
 }
 
 pub fn client(settings: &ObjectStorageSettings) -> S3Client {
-    let credentials = Credentials::new(
-        &settings.access_key_id,
-        &settings.secret_access_key,
-        None,
-        None,
-        "mlms-config",
-    );
-    let mut builder = aws_sdk_s3::Config::builder()
-        .behavior_version(BehaviorVersion::latest())
-        .region(Region::new(settings.region.clone()))
-        .credentials_provider(credentials)
-        // Path-style addressing works with MinIO and R2 as well as S3.
-        .force_path_style(true);
-    if let Some(endpoint) = &settings.endpoint {
-        builder = builder.endpoint_url(endpoint);
-    }
-    S3Client::from_conf(builder.build())
+    S3Client::new(
+        settings.endpoint.clone(),
+        settings.region.clone(),
+        settings.access_key_id.clone(),
+        settings.secret_access_key.clone(),
+    )
 }
 
 /// Bucket names use the tenant id, not the slug, because slugs can change
@@ -55,33 +43,16 @@ pub fn tenant_bucket_name(prefix: &str, tenant_id: TenantId) -> String {
 /// name, not just the bucket name this function takes. Lifecycle rules are
 /// still a later step.
 pub async fn ensure_bucket(client: &S3Client, bucket: &str) -> anyhow::Result<()> {
-    match client.head_bucket().bucket(bucket).send().await {
-        Ok(_) => return Ok(()),
-        Err(err) => {
-            let not_found = err.raw_response().map(|r| r.status().as_u16()) == Some(404)
-                || err.as_service_error().is_some_and(|e| e.is_not_found());
-            if !not_found {
-                return Err(anyhow!(
-                    "checking bucket {bucket}: {}",
-                    DisplayErrorContext(&err)
-                ));
-            }
-        }
+    match client.head_bucket_req(bucket).await {
+        Ok(()) => return Ok(()),
+        Err(err) if err.is_not_found() => {}
+        Err(err) => return Err(anyhow!("checking bucket {bucket}: {err}")),
     }
 
-    match client.create_bucket().bucket(bucket).send().await {
-        Ok(_) => Ok(()),
-        Err(err)
-            if err
-                .as_service_error()
-                .is_some_and(|e| e.is_bucket_already_owned_by_you()) =>
-        {
-            Ok(())
-        }
-        Err(err) => Err(anyhow!(
-            "creating bucket {bucket}: {}",
-            DisplayErrorContext(&err)
-        )),
+    match client.create_bucket_req(bucket).await {
+        Ok(()) => Ok(()),
+        Err(err) if err.is_bucket_already_owned_by_you() => Ok(()),
+        Err(err) => Err(anyhow!("creating bucket {bucket}: {err}")),
     }
 }
 
@@ -94,20 +65,9 @@ pub async fn presign_upload(
     content_type: &str,
     expires_in: Duration,
 ) -> anyhow::Result<String> {
-    let request = client
-        .put_object()
-        .bucket(bucket)
-        .key(key)
-        .content_type(content_type)
-        .presigned(PresigningConfig::expires_in(expires_in)?)
-        .await
-        .map_err(|err| {
-            anyhow!(
-                "presigning upload for {bucket}/{key}: {}",
-                DisplayErrorContext(&err)
-            )
-        })?;
-    Ok(request.uri().to_owned())
+    client
+        .presign_put(bucket, key, content_type, expires_in)
+        .map_err(|err| anyhow!("presigning upload for {bucket}/{key}: {err}"))
 }
 
 /// A short-lived URL the client can `GET` the object's bytes from directly
@@ -118,19 +78,9 @@ pub async fn presign_download(
     key: &str,
     expires_in: Duration,
 ) -> anyhow::Result<String> {
-    let request = client
-        .get_object()
-        .bucket(bucket)
-        .key(key)
-        .presigned(PresigningConfig::expires_in(expires_in)?)
-        .await
-        .map_err(|err| {
-            anyhow!(
-                "presigning download for {bucket}/{key}: {}",
-                DisplayErrorContext(&err)
-            )
-        })?;
-    Ok(request.uri().to_owned())
+    client
+        .presign_get(bucket, key, expires_in)
+        .map_err(|err| anyhow!("presigning download for {bucket}/{key}: {err}"))
 }
 
 /// Whether an object exists yet -- used by `bins/workers`' video-transcode
@@ -138,20 +88,10 @@ pub async fn presign_download(
 /// yet" (retry later) apart from a real failure, since nothing here ever
 /// gets a confirm callback for a direct-to-bucket upload.
 pub async fn object_exists(client: &S3Client, bucket: &str, key: &str) -> anyhow::Result<bool> {
-    match client.head_object().bucket(bucket).key(key).send().await {
-        Ok(_) => Ok(true),
-        Err(err) => {
-            let not_found = err.raw_response().map(|r| r.status().as_u16()) == Some(404)
-                || err.as_service_error().is_some_and(|e| e.is_not_found());
-            if not_found {
-                Ok(false)
-            } else {
-                Err(anyhow!(
-                    "checking {bucket}/{key}: {}",
-                    DisplayErrorContext(&err)
-                ))
-            }
-        }
+    match client.head_object_req(bucket, key).await {
+        Ok(()) => Ok(true),
+        Err(err) if err.is_not_found() => Ok(false),
+        Err(err) => Err(anyhow!("checking {bucket}/{key}: {err}")),
     }
 }
 
@@ -165,31 +105,22 @@ pub async fn upload_file(
     path: &std::path::Path,
     content_type: &str,
 ) -> anyhow::Result<()> {
-    let body = aws_sdk_s3::primitives::ByteStream::from_path(path)
-        .await
-        .map_err(|err| anyhow!("reading {}: {err}", path.display()))?;
+    let body =
+        std::fs::read(path).map_err(|err| anyhow!("reading {}: {err}", path.display()))?;
     client
-        .put_object()
-        .bucket(bucket)
-        .key(key)
-        .content_type(content_type)
-        .body(body)
-        .send()
+        .put_object_bytes(bucket, key, Some(content_type), body)
         .await
-        .map_err(|err| anyhow!("uploading {bucket}/{key}: {}", DisplayErrorContext(&err)))?;
+        .map_err(|err| anyhow!("uploading {bucket}/{key}: {err}"))?;
     Ok(())
 }
 
 /// Best-effort delete; a missing object is not an error.
 pub async fn delete_object(client: &S3Client, bucket: &str, key: &str) -> anyhow::Result<()> {
-    client
-        .delete_object()
-        .bucket(bucket)
-        .key(key)
-        .send()
-        .await
-        .map_err(|err| anyhow!("deleting {bucket}/{key}: {}", DisplayErrorContext(&err)))?;
-    Ok(())
+    match client.delete_object_req(bucket, key).await {
+        Ok(()) => Ok(()),
+        Err(err) if err.is_not_found() => Ok(()),
+        Err(err) => Err(anyhow!("deleting {bucket}/{key}: {err}")),
+    }
 }
 
 #[cfg(test)]

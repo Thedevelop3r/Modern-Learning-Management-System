@@ -9,7 +9,6 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-aws-sdk-s3.workspace = true
 hmac.workspace = true
 mlms-config.workspace = true
 mlms-core.workspace = true
