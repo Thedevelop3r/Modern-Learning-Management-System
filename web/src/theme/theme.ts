@@ -32,11 +32,12 @@ const shared: ThemeOptions = {
   },
 };
 
-export function buildTheme(mode: "dark" | "light") {
+export function buildTheme(mode: "dark" | "light", direction: "ltr" | "rtl" = "ltr") {
   const s = mode === "dark" ? surface.dark : surface.light;
   const isLight = mode === "light";
   return createTheme({
     ...shared,
+    direction,
     palette: {
       mode,
       primary: isLight

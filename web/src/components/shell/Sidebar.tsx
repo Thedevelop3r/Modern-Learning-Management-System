@@ -35,7 +35,7 @@ export default function Sidebar({ persona }: { persona: Persona }) {
         p: 2,
         display: { xs: "none", md: "flex" },
         flexDirection: "column",
-        borderRight: "1px solid",
+        borderInlineEnd: "1px solid",
         borderColor: theme.palette.divider,
         background: theme.palette.mode === "dark" ? "rgba(10,11,16,0.4)" : "rgba(255,255,255,0.5)",
         backdropFilter: "blur(16px)",
