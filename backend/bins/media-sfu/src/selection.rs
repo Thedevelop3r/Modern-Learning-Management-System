@@ -163,9 +163,149 @@ fn indices(candidates: &[Candidate], kind: TrackKind) -> Vec<usize> {
         .collect()
 }
 
+/// Minimum estimated downlink bandwidth (bits/sec) to sustain each simulcast layer.
+const HIGH_LAYER_MIN_BPS: u64 = 900_000;
+const MEDIUM_LAYER_MIN_BPS: u64 = 350_000;
+/// Headroom required before stepping up to avoid rapid oscillation.
+const STEP_UP_HEADROOM_BPS: u64 = 100_000;
+/// Time bandwidth must stay below the current layer's floor before stepping down.
+const STEP_DOWN_HOLD: Duration = Duration::from_secs(2);
+/// Time bandwidth must stay above the next layer's threshold before stepping up.
+const STEP_UP_HOLD: Duration = Duration::from_secs(6);
+
+/// Congestion-driven simulcast layer selector per subscriber.
+///
+/// Steps down quickly (after 2s below the current layer's target bitrate) and
+/// steps up more slowly (after 6s above the next layer's bitrate plus headroom).
+#[derive(Debug, Clone)]
+pub struct LayerSelector {
+    current: mlms_live::VideoLayer,
+    below_since: Option<Instant>,
+    above_since: Option<Instant>,
+}
+
+impl Default for LayerSelector {
+    fn default() -> Self {
+        Self::new(mlms_live::VideoLayer::High)
+    }
+}
+
+impl LayerSelector {
+    pub fn new(initial: mlms_live::VideoLayer) -> Self {
+        Self {
+            current: initial,
+            below_since: None,
+            above_since: None,
+        }
+    }
+
+    pub fn current(&self) -> mlms_live::VideoLayer {
+        self.current
+    }
+
+    /// Feeds a new TWCC bandwidth estimate (bits/sec) and returns `Some(layer)`
+    /// if the chosen simulcast layer changed.
+    pub fn observe_bwe(&mut self, bps: u64, now: Instant) -> Option<mlms_live::VideoLayer> {
+        use mlms_live::VideoLayer;
+
+        let floor = match self.current {
+            VideoLayer::High => HIGH_LAYER_MIN_BPS,
+            VideoLayer::Medium => MEDIUM_LAYER_MIN_BPS,
+            VideoLayer::Low => 0,
+        };
+
+        if bps < floor {
+            self.above_since = None;
+            let started = *self.below_since.get_or_insert(now);
+            if now.saturating_duration_since(started) >= STEP_DOWN_HOLD {
+                let next = match self.current {
+                    VideoLayer::High => VideoLayer::Medium,
+                    VideoLayer::Medium | VideoLayer::Low => VideoLayer::Low,
+                };
+                self.current = next;
+                self.below_since = None;
+                return Some(next);
+            }
+            return None;
+        }
+        self.below_since = None;
+
+        let next_up = match self.current {
+            VideoLayer::Low => Some((VideoLayer::Medium, MEDIUM_LAYER_MIN_BPS + STEP_UP_HEADROOM_BPS)),
+            VideoLayer::Medium => Some((VideoLayer::High, HIGH_LAYER_MIN_BPS + STEP_UP_HEADROOM_BPS)),
+            VideoLayer::High => None,
+        };
+
+        if let Some((target, threshold)) = next_up {
+            if bps >= threshold {
+                let started = *self.above_since.get_or_insert(now);
+                if now.saturating_duration_since(started) >= STEP_UP_HOLD {
+                    self.current = target;
+                    self.above_since = None;
+                    return Some(target);
+                }
+            } else {
+                self.above_since = None;
+            }
+        }
+
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layer_selector_steps_down_after_2s_and_steps_up_more_slowly() {
+        use mlms_live::VideoLayer;
+
+        let start = Instant::now();
+        let mut selector = LayerSelector::new(VideoLayer::High);
+
+        // Brief dip under 2s must not step down.
+        assert_eq!(selector.observe_bwe(400_000, start), None);
+        assert_eq!(
+            selector.observe_bwe(400_000, start + Duration::from_millis(1_500)),
+            None
+        );
+        assert_eq!(selector.current(), VideoLayer::High);
+
+        // Sustained drop for >= 2s steps down High -> Medium.
+        assert_eq!(
+            selector.observe_bwe(400_000, start + Duration::from_secs(2)),
+            Some(VideoLayer::Medium)
+        );
+
+        // Sustained drop below Medium floor steps down Medium -> Low.
+        let t_low = start + Duration::from_secs(3);
+        assert_eq!(selector.observe_bwe(200_000, t_low), None);
+        assert_eq!(
+            selector.observe_bwe(200_000, t_low + Duration::from_secs(2)),
+            Some(VideoLayer::Low)
+        );
+
+        // Recovery waits for the slower 6s step-up hold.
+        let t_rec = t_low + Duration::from_secs(3);
+        assert_eq!(selector.observe_bwe(1_200_000, t_rec), None);
+        assert_eq!(
+            selector.observe_bwe(1_200_000, t_rec + Duration::from_secs(5)),
+            None
+        );
+        assert_eq!(
+            selector.observe_bwe(1_200_000, t_rec + Duration::from_secs(6)),
+            Some(VideoLayer::Medium)
+        );
+
+        // Another 6s at high bandwidth steps up Medium -> High.
+        let t_hi = t_rec + Duration::from_secs(7);
+        assert_eq!(selector.observe_bwe(1_200_000, t_hi), None);
+        assert_eq!(
+            selector.observe_bwe(1_200_000, t_hi + Duration::from_secs(6)),
+            Some(VideoLayer::High)
+        );
+    }
 
     fn heard(dbov: i8, at: Instant) -> Loudness {
         let mut loudness = Loudness::default();

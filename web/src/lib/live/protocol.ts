@@ -38,7 +38,9 @@ export type ClientMessage =
   | { type: "raise_hand"; raised: boolean }
   | { type: "set_role"; participant_id: number; role: SfuRole }
   | { type: "mute_participant"; participant_id: number; kind: TrackKind; muted: boolean }
-  | { type: "remove_participant"; participant_id: number };
+  | { type: "remove_participant"; participant_id: number }
+  | { type: "rejoin"; token: string; participant_id: number }
+  | { type: "pong" };
 
 export type ErrorCode = "invalid_token" | "bad_request" | "forbidden" | "room_full" | "internal";
 
@@ -63,4 +65,5 @@ export type ServerMessage =
   | { type: "hand_raised"; participant_id: number; raised: boolean }
   | { type: "role_changed"; participant_id: number; role: SfuRole }
   | { type: "muted_by_host"; participant_id: number; kind: TrackKind; muted: boolean }
-  | { type: "removed_by_host" };
+  | { type: "removed_by_host" }
+  | { type: "ping" };

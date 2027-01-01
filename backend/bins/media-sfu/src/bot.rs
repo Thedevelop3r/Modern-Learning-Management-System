@@ -444,6 +444,9 @@ pub async fn run(options: BotOptions) -> anyhow::Result<BotReport> {
                         ServerMessage::VideoResumed { track_id } => {
                             report.paused_tracks.retain(|paused| *paused != track_id);
                         }
+                        ServerMessage::Ping => {
+                            send(&mut ws, &ClientMessage::Pong).await?;
+                        }
                         ServerMessage::Error { code, message } => {
                             report.error = Some((code, message));
                             break;

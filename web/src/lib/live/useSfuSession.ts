@@ -311,6 +311,9 @@ export function useSfuSession(joinInfo: JoinRoomResponse | null): SfuSession {
           setStatus("closed");
           ws.close();
           break;
+        case "ping":
+          send({ type: "pong" });
+          break;
         case "error":
           setErrorMessage(message.message);
           if (message.code === "invalid_token" || message.code === "room_full") setStatus("error");
@@ -318,13 +321,30 @@ export function useSfuSession(joinInfo: JoinRoomResponse | null): SfuSession {
       }
     }
 
+    const SILENCE_TIMEOUT_MS = 30_000;
+    let lastServerActivity = Date.now();
+    const silenceTimer = window.setInterval(() => {
+      if (Date.now() - lastServerActivity >= SILENCE_TIMEOUT_MS) {
+        ws.close();
+      }
+    }, 5_000);
+
     let queue: Promise<void> = Promise.resolve();
-    ws.onopen = () => send({ type: "join", token: joinInfo.token });
+    ws.onopen = () => {
+      lastServerActivity = Date.now();
+      if (myParticipantIdRef.current != null) {
+        send({ type: "rejoin", token: joinInfo.token, participant_id: myParticipantIdRef.current });
+      } else {
+        send({ type: "join", token: joinInfo.token });
+      }
+    };
     ws.onmessage = (event) => {
+      lastServerActivity = Date.now();
       const message: ServerMessage = JSON.parse(event.data);
       queue = queue.then(() => handle(message)).catch(() => undefined);
     };
     ws.onclose = () => {
+      window.clearInterval(silenceTimer);
       if (!cancelled) setStatus((prev) => (prev === "error" ? prev : "closed"));
     };
     ws.onerror = () => {
@@ -336,6 +356,7 @@ export function useSfuSession(joinInfo: JoinRoomResponse | null): SfuSession {
 
     return () => {
       cancelled = true;
+      window.clearInterval(silenceTimer);
       ws.close();
       publisherRef.current?.close();
       subscriberRef.current?.close();
