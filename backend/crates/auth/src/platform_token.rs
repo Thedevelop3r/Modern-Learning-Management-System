@@ -6,7 +6,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use mlms_jwt::{SigningKey, Validation, decode_hs256, encode};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -27,16 +27,14 @@ pub struct PlatformClaims {
 /// Signing and verification keys. Not `Debug`, to keep the secret out of logs.
 #[derive(Clone)]
 pub struct PlatformTokenKeys {
-    encoding: EncodingKey,
-    decoding: DecodingKey,
+    secret: Vec<u8>,
     ttl: Duration,
 }
 
 impl PlatformTokenKeys {
     pub fn new(secret: &[u8], ttl: Duration) -> Self {
         Self {
-            encoding: EncodingKey::from_secret(secret),
-            decoding: DecodingKey::from_secret(secret),
+            secret: secret.to_vec(),
             ttl,
         }
     }
@@ -61,17 +59,19 @@ impl PlatformTokenKeys {
             iat: now,
             exp: now + self.ttl.as_secs(),
         };
-        let token = encode(&Header::new(Algorithm::HS256), &claims, &self.encoding)
+        let token = encode(None, &claims, SigningKey::Hs256(&self.secret))
             .map_err(|err| TokenError::Issue(err.to_string()))?;
         Ok((token, claims))
     }
 
     pub fn verify(&self, token: &str) -> Result<PlatformClaims, TokenError> {
-        let mut validation = Validation::new(Algorithm::HS256);
-        validation.leeway = LEEWAY_SECS;
-        validation.set_required_spec_claims(&["exp", "sub"]);
-        decode::<PlatformClaims>(token, &self.decoding, &validation)
-            .map(|data| data.claims)
+        let validation = Validation {
+            audience: None,
+            leeway_secs: LEEWAY_SECS,
+            require_exp: true,
+            require_sub: true,
+        };
+        decode_hs256::<PlatformClaims>(token, &self.secret, &validation)
             .map_err(|_| TokenError::Invalid)
     }
 }

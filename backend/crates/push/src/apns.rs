@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use mlms_jwt::{SigningKey, encode, validate_es256_pem};
 use serde::Serialize;
 
 use crate::{PushError, PushMessage, TokenCache, now_secs};
@@ -24,7 +24,7 @@ pub(crate) struct ApnsSender {
     topic: String,
     key_id: String,
     team_id: String,
-    key: EncodingKey,
+    private_key_pem: Vec<u8>,
     token: TokenCache,
 }
 
@@ -60,7 +60,7 @@ impl ApnsSender {
         topic: String,
         sandbox: bool,
     ) -> Result<Self, PushError> {
-        let key = EncodingKey::from_ec_pem(private_key_pem.as_bytes()).map_err(PushError::new)?;
+        validate_es256_pem(private_key_pem.as_bytes()).map_err(PushError::new)?;
         Ok(Self {
             client,
             endpoint: if sandbox {
@@ -71,7 +71,7 @@ impl ApnsSender {
             topic,
             key_id,
             team_id,
-            key,
+            private_key_pem: private_key_pem.as_bytes().to_vec(),
             token: TokenCache::new(),
         })
     }
@@ -80,13 +80,16 @@ impl ApnsSender {
     /// Pure local signing, no network — this is the piece the unit tests
     /// below exercise for real.
     fn sign(&self) -> Result<String, PushError> {
-        let mut header = Header::new(Algorithm::ES256);
-        header.kid = Some(self.key_id.clone());
         let claims = Claims {
             iss: &self.team_id,
             iat: now_secs() as i64,
         };
-        encode(&header, &claims, &self.key).map_err(PushError::new)
+        encode(
+            Some(&self.key_id),
+            &claims,
+            SigningKey::Es256Pem(&self.private_key_pem),
+        )
+        .map_err(PushError::new)
     }
 
     async fn provider_token(&self) -> Result<String, PushError> {
@@ -142,7 +145,6 @@ impl ApnsSender {
 mod tests {
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    use jsonwebtoken::{DecodingKey, Validation, decode};
     use serde::Deserialize;
 
     use super::*;
@@ -208,16 +210,11 @@ mod tests {
         // Real signature verification against the paired public key, not
         // just a shape check — this is what actually proves the ECDSA
         // signing path is correct.
-        let decoding = DecodingKey::from_ec_pem(TEST_PUBLIC_KEY.as_bytes()).expect("valid pub key");
-        let mut validation = Validation::new(Algorithm::ES256);
-        validation.validate_exp = false;
-        validation.validate_aud = false;
-        // APNs' claims are just `iss`/`iat` — no `exp` — so don't require
-        // one to be present either.
-        validation.required_spec_claims.clear();
-        let claims = decode::<DecodedClaims>(&token, &decoding, &validation)
-            .expect("verifies")
-            .claims;
+        let claims = mlms_jwt::decode_es256_spki_pem::<DecodedClaims>(
+            &token,
+            TEST_PUBLIC_KEY.as_bytes(),
+        )
+        .expect("verifies");
         assert_eq!(claims.iss, "TEAMID1234");
         assert!(claims.iat > 0);
 
