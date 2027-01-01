@@ -158,6 +158,13 @@ You can run every check in one command with `scripts/check.sh` (or pass
 ./scripts/check.sh --web
 ```
 
+You can also enable the optional pre-commit hook to check Rust formatting
+and ESLint on staged files before each commit:
+
+```sh
+git config core.hooksPath scripts/hooks
+```
+
 Or run the commands individually:
 
 ```sh

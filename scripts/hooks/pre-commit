@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Opt-in pre-commit hook: fast formatting and lint checks on staged files only.
+# Install with: git config core.hooksPath scripts/hooks
+# Full test suites live in scripts/check.sh.
+
+ROOT_DIR="$(git rev-parse --show-toplevel)"
+
+STAGED_RS=$(git diff --cached --name-only --diff-filter=ACMR -- 'backend/*.rs' 'backend/**/*.rs' || true)
+STAGED_WEB=$(git diff --cached --name-only --diff-filter=ACMR -- 'web/*.ts' 'web/*.tsx' 'web/*.js' 'web/*.jsx' 'web/*.mjs' 'web/**/*.ts' 'web/**/*.tsx' 'web/**/*.js' 'web/**/*.jsx' 'web/**/*.mjs' || true)
+
+if [[ -n "$STAGED_RS" ]]; then
+  echo "pre-commit: checking Rust formatting..."
+  (cd "$ROOT_DIR/backend" && cargo fmt --all --check)
+fi
+
+if [[ -n "$STAGED_WEB" ]]; then
+  echo "pre-commit: linting staged web files..."
+  REL_WEB_FILES=()
+  while IFS= read -r f; do
+    [[ -n "$f" ]] && REL_WEB_FILES+=("${f#web/}")
+  done <<< "$STAGED_WEB"
+  if [[ ${#REL_WEB_FILES[@]} -gt 0 ]]; then
+    (cd "$ROOT_DIR/web" && npx eslint "${REL_WEB_FILES[@]}")
+  fi
+fi
