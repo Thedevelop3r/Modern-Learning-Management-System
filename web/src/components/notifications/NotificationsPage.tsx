@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
@@ -23,6 +24,12 @@ import {
   setNotificationPreference,
 } from "@/lib/api/notifications";
 import { ApiError } from "@/lib/api/http";
+import {
+  disableBrowserPush,
+  enableBrowserPush,
+  getBrowserPushState,
+  type BrowserPushState,
+} from "@/lib/push/registerPush";
 
 function kindLabel(kind: string): string {
   return kind
@@ -35,6 +42,39 @@ export default function NotificationsPage() {
   const { accessToken } = useAuth();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
+  const [pushState, setPushState] = useState<BrowserPushState>("unconfigured");
+  const [pushBusy, setPushBusy] = useState(false);
+
+  useEffect(() => {
+    setPushState(getBrowserPushState());
+  }, []);
+
+  async function handleBrowserPushToggle(checked: boolean) {
+    if (!accessToken) return;
+    setPushBusy(true);
+    try {
+      const next = checked
+        ? await enableBrowserPush(clientApiOrigin(), accessToken)
+        : await disableBrowserPush(clientApiOrigin(), accessToken);
+      setPushState(next);
+      if (next === "enabled") {
+        showToast("Browser push notifications enabled.", "success");
+      } else if (next === "blocked") {
+        showToast("Notifications are blocked in your browser settings.", "error");
+      } else {
+        showToast("Browser push notifications turned off.", "info");
+      }
+    } catch (error) {
+      showToast(
+        error instanceof ApiError || error instanceof Error
+          ? error.message
+          : "Could not update browser push settings.",
+        "error",
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  }
 
   const notificationsQuery = useInfiniteQuery({
     queryKey: ["notifications", accessToken],
@@ -80,6 +120,41 @@ export default function NotificationsPage() {
           Recent notifications, and which ones you get by email or push.
         </Typography>
       </Stack>
+
+      {pushState !== "unconfigured" && pushState !== "unsupported" ? (
+        <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
+          <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
+            <Stack>
+              <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                Browser notifications
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                {pushState === "blocked"
+                  ? "Blocked in your browser settings. Allow notifications for this site to enable them."
+                  : pushState === "enabled"
+                    ? "Enabled on this browser — you will receive alerts even when this tab is closed."
+                    : "Turn on to receive alerts on this browser while the tab is closed."}
+              </Typography>
+            </Stack>
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={pushState === "enabled"}
+                  disabled={pushBusy || pushState === "blocked" || !accessToken}
+                  onChange={(_, checked) => handleBrowserPushToggle(checked)}
+                />
+              }
+              label={
+                pushState === "blocked"
+                  ? "Blocked"
+                  : pushState === "enabled"
+                    ? "On"
+                    : "Off"
+              }
+            />
+          </Stack>
+        </GlassCard>
+      ) : null}
 
       <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
         <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>

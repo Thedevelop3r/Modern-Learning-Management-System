@@ -1,6 +1,8 @@
 "use client";
 
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
+import { clientApiOrigin } from "@/lib/api/clientOrigin";
+import { unregisterStoredBrowserPush } from "@/lib/push/registerPush";
 import type { Me, TwoFactorChallenge } from "@/lib/api/types";
 
 type AuthStatus = "anonymous" | "authenticating" | "authenticated";
@@ -62,11 +64,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    await unregisterStoredBrowserPush(clientApiOrigin(), accessToken);
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
     setAccessToken(null);
     setMe(null);
     setStatus("anonymous");
-  }, []);
+  }, [accessToken]);
 
   const restoring = useRef<Promise<boolean> | null>(null);
   const restore = useCallback((): Promise<boolean> => {
