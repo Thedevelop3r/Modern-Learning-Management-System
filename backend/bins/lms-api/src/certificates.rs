@@ -45,7 +45,7 @@ use mlms_http_common::{ApiError, ProblemDetails};
 use mlms_rbac::{Resource, keys};
 use printpdf::{
     BuiltinFont, Color, Mm, Op, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Point, Pt,
-    RawImage, Rgb, TextItem, TextMatrix, XObjectId, XObjectTransform,
+    Rgb, TextItem, TextMatrix,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -58,7 +58,7 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::authz::Access;
 use crate::credentials;
-use crate::report_cards::{pdf_response, qr_code_png};
+use crate::report_cards::{pdf_response, qr_code_ops};
 use crate::students::{Student, can_view, fetch_student, student_resource};
 use crate::tenant::Tenant;
 
@@ -613,18 +613,10 @@ impl CertBuilder {
         self.line(x, y_mm, font, size, color, text);
     }
 
-    fn image(&mut self, id: &XObjectId, longest_side_px: f32, size_mm: f32, x_mm: f32, y_mm: f32) {
+    fn qr_code(&mut self, data: &str, size_mm: f32, x_mm: f32, y_mm: f32) -> Result<(), ApiError> {
         self.end_text();
-        let dpi = longest_side_px / (size_mm / 25.4);
-        self.ops.push(Op::UseXobject {
-            id: id.clone(),
-            transform: XObjectTransform {
-                translate_x: Some(Pt::from(Mm(x_mm))),
-                translate_y: Some(Pt::from(Mm(y_mm))),
-                dpi: Some(dpi),
-                ..Default::default()
-            },
-        });
+        self.ops.extend(qr_code_ops(data, x_mm, y_mm, size_mm)?);
+        Ok(())
     }
 
     fn finish(mut self) -> Vec<PdfPage> {
@@ -647,7 +639,7 @@ fn render_certificate_pdf(
     rendered_body: &str,
     stamp: &VerificationStamp<'_>,
 ) -> Result<Vec<u8>, ApiError> {
-    let mut doc = PdfDocument::new("Certificate");
+    let doc = PdfDocument::new("Certificate");
     let mut page = CertBuilder::new(PAGE_WIDTH_MM, PAGE_HEIGHT_MM, MARGIN_MM);
 
     let mut y = PAGE_HEIGHT_MM - MARGIN_MM - 8.0;
@@ -688,13 +680,8 @@ fn render_certificate_pdf(
         y -= 7.0;
     }
 
-    let qr_png = qr_code_png(stamp.url)?;
-    let image = RawImage::decode_from_bytes(&qr_png, &mut Vec::new())
-        .map_err(|err| pdf_error("decoding the verification QR code", err))?;
-    let longest_side_px = image.width.max(image.height) as f32;
-    let image_id = doc.add_image(&image);
     let qr_size_mm = 22.0;
-    page.image(&image_id, longest_side_px, qr_size_mm, MARGIN_MM, MARGIN_MM);
+    page.qr_code(stamp.url, qr_size_mm, MARGIN_MM, MARGIN_MM)?;
     page.line(
         MARGIN_MM + qr_size_mm + 4.0,
         MARGIN_MM + qr_size_mm - 6.0,
@@ -737,7 +724,7 @@ fn render_id_card_pdf(
     rendered_body: &str,
     stamp: &VerificationStamp<'_>,
 ) -> Result<Vec<u8>, ApiError> {
-    let mut doc = PdfDocument::new("ID Card");
+    let doc = PdfDocument::new("ID Card");
     let mut page = CertBuilder::new(ID_CARD_WIDTH_MM, ID_CARD_HEIGHT_MM, ID_CARD_MARGIN_MM);
 
     let mut y = ID_CARD_HEIGHT_MM - ID_CARD_MARGIN_MM - 4.0;
@@ -770,20 +757,9 @@ fn render_id_card_pdf(
         y -= 4.5;
     }
 
-    let qr_png = qr_code_png(stamp.url)?;
-    let image = RawImage::decode_from_bytes(&qr_png, &mut Vec::new())
-        .map_err(|err| pdf_error("decoding the verification QR code", err))?;
-    let longest_side_px = image.width.max(image.height) as f32;
-    let image_id = doc.add_image(&image);
     let qr_size_mm = 20.0;
     let qr_x = (ID_CARD_WIDTH_MM - qr_size_mm) / 2.0;
-    page.image(
-        &image_id,
-        longest_side_px,
-        qr_size_mm,
-        qr_x,
-        ID_CARD_MARGIN_MM + 4.0,
-    );
+    page.qr_code(stamp.url, qr_size_mm, qr_x, ID_CARD_MARGIN_MM + 4.0)?;
     page.centered_line(
         ID_CARD_MARGIN_MM,
         BuiltinFont::Helvetica,

@@ -47,11 +47,10 @@ evalexpr = "13.1.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 hickory-resolver = { version = "0.26.3", default-features = false, features = ["system-config", "tokio"] }
 hmac = "0.13.0"
-image = { version = "0.25.10", default-features = false, features = ["png"] }
 jsonwebtoken = { version = "11.0.0", default-features = false, features = ["rust_crypto", "use_pem"] }
 lettre = { version = "0.11.23", default-features = false, features = ["builder", "hostname", "pool", "smtp-transport", "tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots"] }
 nix = { version = "0.31.3", default-features = false, features = ["net", "socket", "uio"] }
-printpdf = { version = "0.12.8", default-features = false, features = ["images", "png"] }
+printpdf = { version = "0.12.8", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "http2", "rustls"] }
 qrcode = "0.14.1"
 rand = "0.9.5"
