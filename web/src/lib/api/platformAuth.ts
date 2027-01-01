@@ -12,6 +12,16 @@ export function platformLogin(
   });
 }
 
+export function platformRefreshTokens(
+  origin: string,
+  refreshToken: string,
+): Promise<PlatformTokenResponse> {
+  return apiRequest<PlatformTokenResponse>(origin, "/v1/platform/auth/refresh", {
+    method: "POST",
+    body: { refresh_token: refreshToken },
+  });
+}
+
 export function platformMe(origin: string, accessToken: string): Promise<PlatformMe> {
   return apiRequest<PlatformMe>(origin, "/v1/platform/me", { accessToken });
 }

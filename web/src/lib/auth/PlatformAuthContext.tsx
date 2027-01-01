@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import type { PlatformMe } from "@/lib/api/types";
 
 type PlatformAuthStatus = "anonymous" | "authenticating" | "authenticated";
@@ -13,6 +13,11 @@ type PlatformAuthContextValue = {
   me: PlatformMe | null;
   login: (email: string, password: string) => Promise<PlatformLoginResult>;
   logout: () => Promise<void>;
+  /**
+   * Signs platform staff back in from the httpOnly platform refresh cookie
+   * after a full page reload. Concurrent calls share one refresh request.
+   */
+  restore: () => Promise<boolean>;
 };
 
 const PlatformAuthContext = createContext<PlatformAuthContextValue | undefined>(undefined);
@@ -60,9 +65,35 @@ export function PlatformAuthProvider({ children }: { children: React.ReactNode }
     setStatus("anonymous");
   }, []);
 
+  const restoring = useRef<Promise<boolean> | null>(null);
+  const restore = useCallback((): Promise<boolean> => {
+    if (restoring.current) return restoring.current;
+    setStatus("authenticating");
+    restoring.current = (async () => {
+      try {
+        const response = await fetch("/api/platform-auth/refresh", { method: "POST" });
+        if (!response.ok) {
+          setStatus("anonymous");
+          return false;
+        }
+        const data = await response.json();
+        setAccessToken(data.accessToken);
+        setMe(data.me);
+        setStatus("authenticated");
+        return true;
+      } catch {
+        setStatus("anonymous");
+        return false;
+      } finally {
+        restoring.current = null;
+      }
+    })();
+    return restoring.current;
+  }, []);
+
   const value = useMemo(
-    () => ({ status, accessToken, me, login, logout }),
-    [status, accessToken, me, login, logout],
+    () => ({ status, accessToken, me, login, logout, restore }),
+    [status, accessToken, me, login, logout, restore],
   );
 
   return <PlatformAuthContext.Provider value={value}>{children}</PlatformAuthContext.Provider>;

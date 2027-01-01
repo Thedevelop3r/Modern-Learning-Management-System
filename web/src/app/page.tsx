@@ -21,6 +21,7 @@ import FadeUp from "@/components/ui/FadeUp";
 import GlassCard from "@/components/ui/GlassCard";
 import { personaForRoles, personaList, personas } from "@/lib/personas";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { safeNextPath } from "@/lib/auth/safeNext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { myGuardianStudents } from "@/lib/api/guardian";
 import { clientApiOrigin, currentTenantSlug, setTenantSlug } from "@/lib/api/clientOrigin";
@@ -89,7 +90,7 @@ function LandingPageContent() {
     // Drop anything the router cached while signed out (a redirect back
     // here, say) before going to the signed-in page.
     router.refresh();
-    router.push(searchParams.get("next") ?? persona.nav[0].href);
+    router.push(safeNextPath(searchParams.get("next"), persona.nav[0].href));
   }
 
   return (
