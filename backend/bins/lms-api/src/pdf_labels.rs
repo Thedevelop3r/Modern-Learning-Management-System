@@ -26,6 +26,8 @@ pub(crate) enum DocumentLocale {
     Ur,
     Fa,
     Ps,
+    Bn,
+    Hi,
     Fr,
     Tr,
 }
@@ -37,6 +39,8 @@ impl DocumentLocale {
             "ur" => Self::Ur,
             "fa" => Self::Fa,
             "ps" => Self::Ps,
+            "bn" => Self::Bn,
+            "hi" => Self::Hi,
             "fr" => Self::Fr,
             "tr" => Self::Tr,
             _ => Self::En,
@@ -62,6 +66,8 @@ pub(crate) fn no_published_results(locale: DocumentLocale) -> &'static str {
         DocumentLocale::Ur => "ابھی تک کوئی نتائج شائع نہیں ہوئیں۔",
         DocumentLocale::Fa => "هنوز نتیجه‌ای منتشر نشده است.",
         DocumentLocale::Ps => "تر اوسه کومې پایلې نه دي خپرې شوې.",
+        DocumentLocale::Bn => "এখনও কোনো ফলাফল প্রকাশিত হয়নি।",
+        DocumentLocale::Hi => "अभी तक कोई परिणाम प्रकाशित नहीं हुआ है।",
         DocumentLocale::Fr => "Aucun résultat publié pour le moment.",
         DocumentLocale::Tr => "Henüz yayımlanmış sonuç yok.",
     }
@@ -74,6 +80,8 @@ pub(crate) fn document_title_report_card(locale: DocumentLocale, term_name: &str
         DocumentLocale::Ur => format!("رپورٹ کارڈ — {term_name}"),
         DocumentLocale::Fa => format!("کارنامه — {term_name}"),
         DocumentLocale::Ps => format!("راپور کارت — {term_name}"),
+        DocumentLocale::Bn => format!("রিপোর্ট কার্ড — {term_name}"),
+        DocumentLocale::Hi => format!("रिपोर्ट कार्ड — {term_name}"),
         DocumentLocale::Fr => format!("Bulletin scolaire — {term_name}"),
         DocumentLocale::Tr => format!("Karne — {term_name}"),
     }
@@ -86,6 +94,8 @@ pub(crate) fn document_title_transcript(locale: DocumentLocale) -> &'static str 
         DocumentLocale::Ur => "تعلیمی ٹرانسکرپٹ",
         DocumentLocale::Fa => "ریز نمرات تحصیلی",
         DocumentLocale::Ps => "تعلیمي ټرانسکرپټ",
+        DocumentLocale::Bn => "একাডেমিক ট্রান্সক্রিপ্ট",
+        DocumentLocale::Hi => "शैक्षणिक प्रतिलेख",
         DocumentLocale::Fr => "Relevé de notes",
         DocumentLocale::Tr => "Akademik Transkript",
     }
@@ -98,6 +108,8 @@ pub(crate) fn student_line(locale: DocumentLocale, name: &str, student_id: &str)
         DocumentLocale::Ur => format!("طالب علم: {name} — {student_id}"),
         DocumentLocale::Fa => format!("دانش‌آموز: {name} — {student_id}"),
         DocumentLocale::Ps => format!("زده‌کوونکی: {name} — {student_id}"),
+        DocumentLocale::Bn => format!("শিক্ষার্থী: {name} — {student_id}"),
+        DocumentLocale::Hi => format!("छात्र: {name} — {student_id}"),
         DocumentLocale::Fr => format!("Étudiant : {name} — {student_id}"),
         DocumentLocale::Tr => format!("Öğrenci: {name} — {student_id}"),
     }
@@ -110,6 +122,8 @@ pub(crate) fn term_gpa_line(locale: DocumentLocale, gpa: &str, credit_hours: &st
         DocumentLocale::Ur => format!("ٹرم جی پی اے: {gpa} GPA — {credit_hours} cr"),
         DocumentLocale::Fa => format!("معدل ترم: {gpa} GPA — {credit_hours} cr"),
         DocumentLocale::Ps => format!("د سمستر اوسط: {gpa} GPA — {credit_hours} cr"),
+        DocumentLocale::Bn => format!("টার্ম জিপিএ: {gpa} ({credit_hours} ক্রেডিট)"),
+        DocumentLocale::Hi => format!("सत्र जीपीए: {gpa} ({credit_hours} क्रेडिट)"),
         DocumentLocale::Fr => format!("Moyenne du trimestre : {gpa} ({credit_hours} crédits)"),
         DocumentLocale::Tr => format!("Dönem Ortalaması: {gpa} ({credit_hours} kredi)"),
     }
@@ -122,6 +136,8 @@ pub(crate) fn cumulative_gpa_line(locale: DocumentLocale, cgpa: &str) -> String 
         DocumentLocale::Ur => format!("مجموعی جی پی اے: {cgpa} GPA"),
         DocumentLocale::Fa => format!("معدل کل: {cgpa} GPA"),
         DocumentLocale::Ps => format!("ټولیز اوسط: {cgpa} GPA"),
+        DocumentLocale::Bn => format!("মোট জিপিএ: {cgpa}"),
+        DocumentLocale::Hi => format!("संचयी जीपीए: {cgpa}"),
         DocumentLocale::Fr => format!("Moyenne cumulée : {cgpa}"),
         DocumentLocale::Tr => format!("Genel Ortalama: {cgpa}"),
     }
@@ -134,6 +150,8 @@ pub(crate) fn verification_code_line(locale: DocumentLocale, token: &str) -> Str
         DocumentLocale::Ur => format!("توثیقی کوڈ: {token}"),
         DocumentLocale::Fa => format!("کد تایید: {token}"),
         DocumentLocale::Ps => format!("د تایید کوډ: {token}"),
+        DocumentLocale::Bn => format!("যাচাইকরণ কোড: {token}"),
+        DocumentLocale::Hi => format!("सत्यापन कोड: {token}"),
         DocumentLocale::Fr => format!("Code de vérification : {token}"),
         DocumentLocale::Tr => format!("Doğrulama kodu: {token}"),
     }
@@ -146,6 +164,8 @@ pub(crate) fn verify_at_line(locale: DocumentLocale, url: &str) -> String {
         DocumentLocale::Ur => format!("یہاں تصدیق کریں: {url}"),
         DocumentLocale::Fa => format!("تایید در: {url}"),
         DocumentLocale::Ps => format!("دلته تایید کړئ: {url}"),
+        DocumentLocale::Bn => format!("যাচাই করুন: {url}"),
+        DocumentLocale::Hi => format!("सत्यापित करें: {url}"),
         DocumentLocale::Fr => format!("Vérifier sur : {url}"),
         DocumentLocale::Tr => format!("Doğrulama adresi: {url}"),
     }
@@ -158,6 +178,8 @@ pub(crate) fn issued_line(locale: DocumentLocale, issued_at: &str) -> String {
         DocumentLocale::Ur => format!("اجراء {issued_at}"),
         DocumentLocale::Fa => format!("تاریخ صدور: {issued_at}"),
         DocumentLocale::Ps => format!("د صادرولو نېټه: {issued_at}"),
+        DocumentLocale::Bn => format!("প্রকাশিত {issued_at}"),
+        DocumentLocale::Hi => format!("जारी तिथि: {issued_at}"),
         DocumentLocale::Fr => format!("Émis le {issued_at}"),
         DocumentLocale::Tr => format!("Düzenlenme tarihi: {issued_at}"),
     }
@@ -172,11 +194,15 @@ mod tests {
         assert_eq!(DocumentLocale::parse("en"), DocumentLocale::En);
         assert_eq!(DocumentLocale::parse("fa"), DocumentLocale::Fa);
         assert_eq!(DocumentLocale::parse("ps"), DocumentLocale::Ps);
+        assert_eq!(DocumentLocale::parse("bn"), DocumentLocale::Bn);
+        assert_eq!(DocumentLocale::parse("hi"), DocumentLocale::Hi);
         assert_eq!(DocumentLocale::parse("fr"), DocumentLocale::Fr);
         assert_eq!(DocumentLocale::parse("tr"), DocumentLocale::Tr);
         assert_eq!(DocumentLocale::parse("xx"), DocumentLocale::En);
         assert_eq!(DocumentLocale::parse(""), DocumentLocale::En);
         assert!(!DocumentLocale::En.is_rtl());
+        assert!(!DocumentLocale::Bn.is_rtl());
+        assert!(!DocumentLocale::Hi.is_rtl());
         assert!(!DocumentLocale::Fr.is_rtl());
         assert!(!DocumentLocale::Tr.is_rtl());
         assert!(DocumentLocale::Ar.is_rtl());
@@ -187,7 +213,14 @@ mod tests {
 
     #[test]
     fn french_and_turkish_labels_are_non_empty_and_distinct_from_english() {
-        for locale in [DocumentLocale::Fr, DocumentLocale::Tr, DocumentLocale::Fa, DocumentLocale::Ps] {
+        for locale in [
+            DocumentLocale::Fr,
+            DocumentLocale::Tr,
+            DocumentLocale::Fa,
+            DocumentLocale::Ps,
+            DocumentLocale::Bn,
+            DocumentLocale::Hi,
+        ] {
             assert_ne!(no_published_results(locale), no_published_results(DocumentLocale::En));
             assert_ne!(
                 document_title_report_card(locale, "Fall 2026"),

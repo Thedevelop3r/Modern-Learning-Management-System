@@ -319,8 +319,12 @@ impl<'a> PageBuilder<'a> {
         } else {
             BuiltinFont::Helvetica
         };
-        let width_mm = Mm::from(Pt(pdf_text::rtl_line_width_pt(arabic, bold, size, text))).0;
-        let start_x_mm = (PAGE_WIDTH_MM - x_mm - width_mm).max(x_mm);
+        let start_x_mm = if arabic.is_rtl() {
+            let width_mm = Mm::from(Pt(pdf_text::rtl_line_width_pt(arabic, bold, size, text))).0;
+            (PAGE_WIDTH_MM - x_mm - width_mm).max(x_mm)
+        } else {
+            x_mm
+        };
         let pos = Point::new(Mm(start_x_mm), Mm(self.y));
         self.ops.extend(pdf_text::rtl_line_ops(
             pos, arabic, bold, latin_font, size, color, text,
@@ -399,10 +403,16 @@ fn render_pdf(
     }
 
     let mut doc = PdfDocument::new(document_title);
-    let arabic = locale
-        .is_rtl()
-        .then(|| pdf_text::ArabicFonts::load(&mut doc));
-    let mut page = PageBuilder::new(arabic.as_ref());
+    let shaped_script = match locale {
+        DocumentLocale::Ar | DocumentLocale::Ur | DocumentLocale::Fa | DocumentLocale::Ps => {
+            Some(pdf_text::ShapedScript::Arabic)
+        }
+        DocumentLocale::Bn => Some(pdf_text::ShapedScript::Bengali),
+        DocumentLocale::Hi => Some(pdf_text::ShapedScript::Devanagari),
+        DocumentLocale::En | DocumentLocale::Fr | DocumentLocale::Tr => None,
+    };
+    let shaped = shaped_script.map(|script| pdf_text::ArabicFonts::load_script(&mut doc, script));
+    let mut page = PageBuilder::new(shaped.as_ref());
 
     page.label_line(MARGIN_MM, true, 18.0, heading_color(), organization_name);
     page.label_line(MARGIN_MM, false, 13.0, body_color(), document_title);
@@ -1065,6 +1075,8 @@ mod tests {
             DocumentLocale::Ur,
             DocumentLocale::Fa,
             DocumentLocale::Ps,
+            DocumentLocale::Bn,
+            DocumentLocale::Hi,
         ] {
             let title = pdf_labels::document_title_report_card(locale, "Fall 2026");
             let bytes = render_pdf(
