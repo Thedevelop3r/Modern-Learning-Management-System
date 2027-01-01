@@ -12,7 +12,7 @@ async fn main() -> anyhow::Result<()> {
     mlms_telemetry::init(SERVICE, settings.environment.json_logs());
 
     let mut provisioner = Provisioner::from_settings(&settings)?;
-    match TenantEvents::connect(&settings.nats.url).await {
+    match TenantEvents::connect(&settings.redis.url).await {
         Ok(events) => provisioner = provisioner.with_events(events),
         Err(err) => tracing::warn!(
             error = %err,

@@ -23,7 +23,6 @@ external:
   objectStorageEndpoint: https://s3.amazonaws.com
   objectStorageRegion: us-east-1
   objectStorageBucketPrefix: mlms
-  natsUrl: nats://nats.internal:4222
   redisUrl: redis://valkey.internal:6379
   sfuAnnounceIp: ""
   signallingUrl: wss://sfu.lms.example.com

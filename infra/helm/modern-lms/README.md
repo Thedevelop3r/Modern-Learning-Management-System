@@ -1,6 +1,6 @@
 # Modern LMS Helm Chart
 
-Production Kubernetes deployment for all six backend services (`lms-api`, `platform-api`, `provisioner`, `workers`, `media-sfu`, `migrator`) and the Next.js `web` app. Postgres, NATS, Redis/Valkey, and S3-compatible object storage are expected as external managed services.
+Production Kubernetes deployment for all six backend services (`lms-api`, `platform-api`, `provisioner`, `workers`, `media-sfu`, `migrator`) and the Next.js `web` app. Postgres, Redis/Valkey, and S3-compatible object storage are expected as external managed services.
 
 ## Prerequisites
 

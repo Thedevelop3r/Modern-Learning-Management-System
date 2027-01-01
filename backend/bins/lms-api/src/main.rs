@@ -15,8 +15,8 @@ async fn main() -> anyhow::Result<()> {
     mlms_telemetry::init(SERVICE, settings.environment.json_logs());
 
     let mut state = AppState::from_settings(&settings)?;
-    spawn_tenant_event_subscriber(settings.nats.url.clone(), state.registry.clone());
-    state.events = match TenantEvents::connect(&settings.nats.url).await {
+    spawn_tenant_event_subscriber(settings.redis.url.clone(), state.registry.clone());
+    state.events = match TenantEvents::connect(&settings.redis.url).await {
         Ok(events) => Some(events),
         Err(err) => {
             tracing::warn!(

@@ -26,8 +26,6 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
   value: {{ .Values.external.objectStorageRegion | quote }}
 - name: MLMS_OBJECT_STORAGE__BUCKET_PREFIX
   value: {{ .Values.external.objectStorageBucketPrefix | quote }}
-- name: MLMS_NATS__URL
-  value: {{ .Values.external.natsUrl | quote }}
 - name: MLMS_REDIS__URL
   value: {{ .Values.external.redisUrl | quote }}
 {{- end -}}

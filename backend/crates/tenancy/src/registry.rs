@@ -173,6 +173,13 @@ impl TenantRegistry {
         self.active_records.invalidate(&format!("slug:{slug}"));
     }
 
+    /// Drops every cached tenant and custom-domain record, e.g. after a
+    /// pub/sub reconnect so no status or domain change missed during the
+    /// disconnect survives in memory.
+    pub async fn clear_cached_records(&self) {
+        self.active_records.clear();
+    }
+
     /// Returns the pool for a tenant's own database, creating it on first use.
     /// Pools idle for longer than the configured period are dropped.
     /// Two first uses racing may both build a pool (pools connect lazily, so
