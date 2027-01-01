@@ -78,6 +78,7 @@ pub mod timetable;
 pub mod two_factor;
 pub mod usage;
 pub mod webhooks;
+pub mod oidc;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -328,6 +329,7 @@ pub fn app(state: AppState, http: &HttpSettings) -> Router {
         .merge(certificates::routes())
         .merge(avatars::routes())
         .merge(webhooks::routes())
+        .merge(oidc::routes())
         .merge(usage::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
