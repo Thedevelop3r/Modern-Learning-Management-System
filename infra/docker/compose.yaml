@@ -108,6 +108,11 @@ services:
       - ./pgbouncer-userlist.txt:/etc/pgbouncer/userlist.txt:ro
     ports:
       - "6432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   valkey:
     image: valkey/valkey:8-alpine
@@ -132,6 +137,11 @@ services:
       - "8222:8222"
     volumes:
       - nats-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   rustfs:
     # MinIO no longer publishes images on Docker Hub, and quay.io has started
@@ -152,6 +162,11 @@ services:
       - "9001:9001"
     volumes:
       - rustfs-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9000/health || wget -qO- http://127.0.0.1:9000/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   coturn:
     image: coturn/coturn:latest
@@ -170,6 +185,11 @@ services:
       - "3478:3478"
       - "3478:3478/udp"
       - "49160-49200:49160-49200/udp"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 3478 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
 
   mailpit:
     image: axllent/mailpit:latest
@@ -177,6 +197,11 @@ services:
     ports:
       - "1025:1025"
       - "8025:8025"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8025/livez || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   # --- the backend binaries and the frontend ---
 
@@ -204,6 +229,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      valkey:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
       # Without this, `up` starts platform-api concurrently
       # with migrator instead of after it, so it can hit the control
       # database before `migrator control` has created its schema.
@@ -229,6 +258,11 @@ services:
       MLMS_HTTP__PERMISSIVE_CORS: "true"
     ports:
       - "8081:8081"
+    healthcheck:
+      test: ["CMD", "/healthcheck", "http", "127.0.0.1:8081", "/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   lms-api:
     build:
@@ -239,6 +273,12 @@ services:
     restart: unless-stopped
     depends_on:
       postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      rustfs:
         condition: service_healthy
       # See platform-api's depends_on above: without this, lms-api can
       # start before `migrator control` has created the control schema.
@@ -256,6 +296,11 @@ services:
       MLMS_HTTP__TRUST_FORWARDED_HOST: "true"
     ports:
       - "8080:8080"
+    healthcheck:
+      test: ["CMD", "/healthcheck", "http", "127.0.0.1:8080", "/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   provisioner:
     build:
@@ -267,11 +312,20 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      nats:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
       # See platform-api's depends_on above: without this, provisioner
       # can start before `migrator control` has created the control schema.
       migrator:
         condition: service_completed_successfully
     environment: *backend-env
+    healthcheck:
+      test: ["CMD", "/healthcheck", "proc"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   workers:
     build:
@@ -283,11 +337,22 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      valkey:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
       # See platform-api's depends_on above: without this, workers can
       # start before `migrator control` has created the control schema.
       migrator:
         condition: service_completed_successfully
     environment: *backend-env
+    healthcheck:
+      test: ["CMD", "/healthcheck", "proc"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   media-sfu:
     build:
@@ -311,6 +376,11 @@ services:
     ports:
       - "8090:8090"
       - "50000:50000/udp"
+    healthcheck:
+      test: ["CMD", "/healthcheck", "http", "127.0.0.1:8090", "/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   web:
     build:
@@ -342,10 +412,17 @@ services:
       PLATFORM_DOMAIN: modernlms.localhost
     restart: unless-stopped
     depends_on:
-      - lms-api
-      - platform-api
+      lms-api:
+        condition: service_healthy
+      platform-api:
+        condition: service_healthy
     ports:
       - "3000:3000"
+    healthcheck:
+      test: ["CMD", "/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 15
 
   # Sandboxed executor for the live-class integrated IDE
   # (`lms-api/src/live_ide.rs`): Piston (https://github.com/engineer-man/
@@ -375,6 +452,11 @@ services:
     privileged: true
     volumes:
       - piston-packages:/piston/packages
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:2000/api/v2/runtimes').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   # One-shot: installs the IDE's languages into `piston` (see above), then
   # exits. Reuses Piston's own image only for its Node runtime; the script
@@ -382,7 +464,8 @@ services:
   piston-setup:
     image: ghcr.io/engineer-man/piston:latest
     depends_on:
-      - piston
+      piston:
+        condition: service_healthy
     entrypoint: ["node", "/piston-install.js"]
     environment:
       PISTON_HOST: piston
