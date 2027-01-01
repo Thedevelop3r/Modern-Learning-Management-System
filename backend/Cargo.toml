@@ -52,7 +52,7 @@ jsonwebtoken = { version = "11.0.0", default-features = false, features = ["rust
 lettre = { version = "0.11.23", default-features = false, features = ["builder", "hostname", "pool", "smtp-transport", "tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots"] }
 nix = { version = "0.31.3", default-features = false, features = ["net", "socket", "uio"] }
 printpdf = { version = "0.12.8", default-features = false, features = ["images", "png"] }
-reqwest = { version = "0.12.24", default-features = false, features = ["json", "http2", "rustls-tls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "http2", "rustls"] }
 qrcode = "0.14.1"
 rand = "0.9.5"
 redis = { version = "0.28.0", default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
