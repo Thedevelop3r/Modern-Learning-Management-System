@@ -14,6 +14,15 @@ import type {
 
 export type SfuStatus = "connecting" | "connected" | "closed" | "error";
 
+export type NetworkQuality = "good" | "fair" | "poor" | "unknown";
+
+/** Classifies connection quality from packet loss ratio (0..1) and RTT in ms. */
+export function classifyNetworkQuality(packetLossRatio: number, rttMs: number): NetworkQuality {
+  if (packetLossRatio >= 0.05 || rttMs >= 300) return "poor";
+  if (packetLossRatio >= 0.02 || rttMs >= 150) return "fair";
+  return "good";
+}
+
 function isScreenShare(kind: TrackInfo["kind"]): boolean {
   return kind === "screen_share";
 }
@@ -31,6 +40,8 @@ export type SfuSession = {
   localScreenStream: MediaStream | null;
   remoteCameraStreams: Map<number, MediaStream>;
   remoteScreenStreams: Map<number, MediaStream>;
+  localNetworkQuality: NetworkQuality;
+  participantQuality: Map<number, NetworkQuality>;
   micEnabled: boolean;
   camEnabled: boolean;
   screenSharing: boolean;
@@ -107,6 +118,8 @@ export function useSfuSession(joinInfo: JoinRoomResponse | null): SfuSession {
   const [localScreenStream, setLocalScreenStream] = useState<MediaStream | null>(null);
   const [remoteCameraStreams, setRemoteCameraStreams] = useState<Map<number, MediaStream>>(new Map());
   const [remoteScreenStreams, setRemoteScreenStreams] = useState<Map<number, MediaStream>>(new Map());
+  const [localNetworkQuality, setLocalNetworkQuality] = useState<NetworkQuality>("unknown");
+  const [participantQuality, setParticipantQuality] = useState<Map<number, NetworkQuality>>(new Map());
   const [micEnabled, setMicEnabled] = useState(true);
   const [camEnabled, setCamEnabled] = useState(true);
   const [screenSharing, setScreenSharing] = useState(false);
@@ -429,6 +442,108 @@ export function useSfuSession(joinInfo: JoinRoomResponse | null): SfuSession {
     (participantId: number) => sendRef.current({ type: "remove_participant", participant_id: participantId }),
     [],
   );
+  useEffect(() => {
+    if (status !== "connected") return;
+    const prevCounts = new Map<string, { lost: number; received: number }>();
+
+    async function sampleStats() {
+      const publisher = publisherRef.current;
+      if (publisher && typeof publisher.getStats === "function") {
+        try {
+          const stats = await publisher.getStats();
+          let rttMs = 0;
+          let maxLossRatio = 0;
+          let hasSample = false;
+          stats.forEach((report) => {
+            if (
+              report.type === "candidate-pair" &&
+              (report as RTCIceCandidatePairStats).state === "succeeded" &&
+              typeof (report as RTCIceCandidatePairStats).currentRoundTripTime === "number"
+            ) {
+              rttMs = Math.max(rttMs, ((report as RTCIceCandidatePairStats).currentRoundTripTime ?? 0) * 1000);
+              hasSample = true;
+            } else if (report.type === "remote-inbound-rtp") {
+              const r = report as { fractionLost?: number; roundTripTime?: number };
+              if (typeof r.fractionLost === "number") {
+                maxLossRatio = Math.max(maxLossRatio, r.fractionLost);
+                hasSample = true;
+              }
+              if (typeof r.roundTripTime === "number") {
+                rttMs = Math.max(rttMs, r.roundTripTime * 1000);
+                hasSample = true;
+              }
+            }
+          });
+          if (hasSample) {
+            setLocalNetworkQuality(classifyNetworkQuality(maxLossRatio, rttMs));
+          }
+        } catch {
+          // PeerConnection may have closed between ticks.
+        }
+      }
+
+      const subscriber = subscriberRef.current;
+      if (subscriber && typeof subscriber.getStats === "function") {
+        try {
+          const stats = await subscriber.getStats();
+          let subRttMs = 0;
+          const nextMap = new Map<number, NetworkQuality>();
+
+          stats.forEach((report) => {
+            if (
+              report.type === "candidate-pair" &&
+              (report as RTCIceCandidatePairStats).state === "succeeded" &&
+              typeof (report as RTCIceCandidatePairStats).currentRoundTripTime === "number"
+            ) {
+              subRttMs = Math.max(subRttMs, ((report as RTCIceCandidatePairStats).currentRoundTripTime ?? 0) * 1000);
+            }
+          });
+
+          stats.forEach((report) => {
+            if (report.type !== "inbound-rtp") return;
+            const r = report as {
+              id: string;
+              mid?: string;
+              packetsLost?: number;
+              packetsReceived?: number;
+            };
+            if (!r.mid) return;
+            const mapping = midsRef.current.find((m) => m.mid === r.mid);
+            const trackInfo = mapping ? tracksRef.current.get(mapping.track_id) : undefined;
+            if (!trackInfo) return;
+
+            const lost = Math.max(0, r.packetsLost ?? 0);
+            const received = Math.max(0, r.packetsReceived ?? 0);
+            const prev = prevCounts.get(r.id);
+            prevCounts.set(r.id, { lost, received });
+
+            const deltaLost = prev ? Math.max(0, lost - prev.lost) : lost;
+            const deltaReceived = prev ? Math.max(0, received - prev.received) : received;
+            const total = deltaLost + deltaReceived;
+            const lossRatio = total > 0 ? deltaLost / total : 0;
+            const quality = classifyNetworkQuality(lossRatio, subRttMs);
+
+            const existing = nextMap.get(trackInfo.participant_id);
+            if (!existing || existing === "good" || (existing === "fair" && quality === "poor")) {
+              nextMap.set(trackInfo.participant_id, quality);
+            }
+          });
+
+          if (nextMap.size > 0) {
+            setParticipantQuality(nextMap);
+          }
+        } catch {
+          // PeerConnection may have closed between ticks.
+        }
+      }
+    }
+
+    const timer = window.setInterval(() => {
+      void sampleStats();
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [status]);
+
   const leave = useCallback(() => {
     sendRef.current({ type: "leave" });
     wsRef.current?.close();
@@ -447,6 +562,8 @@ export function useSfuSession(joinInfo: JoinRoomResponse | null): SfuSession {
     localScreenStream,
     remoteCameraStreams,
     remoteScreenStreams,
+    localNetworkQuality,
+    participantQuality,
     micEnabled,
     camEnabled,
     screenSharing,

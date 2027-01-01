@@ -2,11 +2,25 @@
 
 import { useEffect, useRef } from "react";
 import Box from "@mui/material/Box";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import Stack from "@mui/material/Stack";
 import MicOffOutlinedIcon from "@mui/icons-material/MicOffOutlined";
 import PanToolOutlinedIcon from "@mui/icons-material/PanToolOutlined";
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined";
+import SignalCellularAltIcon from "@mui/icons-material/SignalCellularAlt";
+import SignalCellularAlt2BarIcon from "@mui/icons-material/SignalCellularAlt2Bar";
+import SignalCellularAlt1BarIcon from "@mui/icons-material/SignalCellularAlt1Bar";
+import type { NetworkQuality } from "@/lib/live/useSfuSession";
+
+const QUALITY_META: Record<
+  Exclude<NetworkQuality, "unknown">,
+  { label: string; color: string; Icon: typeof SignalCellularAltIcon }
+> = {
+  good: { label: "Good connection", color: "#22C55E", Icon: SignalCellularAltIcon },
+  fair: { label: "Fair connection", color: "#F59E0B", Icon: SignalCellularAlt2BarIcon },
+  poor: { label: "Poor connection", color: "#EF4444", Icon: SignalCellularAlt1BarIcon },
+};
 
 export default function VideoTile({
   stream,
@@ -16,6 +30,7 @@ export default function VideoTile({
   videoHidden = false,
   handRaised = false,
   micOff = false,
+  networkQuality = "unknown",
 }: {
   stream: MediaStream | null;
   label: string;
@@ -26,6 +41,7 @@ export default function VideoTile({
   videoHidden?: boolean;
   handRaised?: boolean;
   micOff?: boolean;
+  networkQuality?: NetworkQuality;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -36,6 +52,7 @@ export default function VideoTile({
   }, [stream]);
 
   const hasVideo = !videoHidden && !!stream?.getVideoTracks().length;
+  const qualityMeta = networkQuality !== "unknown" ? QUALITY_META[networkQuality] : null;
 
   return (
     <Box
@@ -65,6 +82,26 @@ export default function VideoTile({
         <Box sx={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "grey.600" }}>
           <PersonOutlinedIcon sx={{ fontSize: 48 }} />
         </Box>
+      ) : null}
+      {qualityMeta ? (
+        <Tooltip title={qualityMeta.label}>
+          <Box
+            aria-label={qualityMeta.label}
+            sx={{
+              position: "absolute",
+              top: 6,
+              right: 8,
+              display: "grid",
+              placeItems: "center",
+              bgcolor: "rgba(0,0,0,0.55)",
+              borderRadius: 1,
+              p: 0.25,
+              color: qualityMeta.color,
+            }}
+          >
+            <qualityMeta.Icon sx={{ fontSize: 16 }} />
+          </Box>
+        </Tooltip>
       ) : null}
       <Stack
         direction="row"
