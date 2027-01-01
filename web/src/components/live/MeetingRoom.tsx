@@ -192,6 +192,7 @@ export default function MeetingRoom({
                   muteSelf
                   micOff={!session.micEnabled}
                   videoHidden={!session.camEnabled}
+                  networkQuality={session.localNetworkQuality}
                 />
                 {session.participants.map((p) => (
                   <VideoTile
@@ -200,6 +201,7 @@ export default function MeetingRoom({
                     label={p.display_name}
                     speaking={session.activeSpeakers.has(p.participant_id)}
                     handRaised={session.raisedHands.has(p.participant_id)}
+                    networkQuality={session.participantQuality.get(p.participant_id)}
                   />
                 ))}
               </Box>
@@ -218,6 +220,7 @@ export default function MeetingRoom({
                 muteSelf
                 micOff={!session.micEnabled}
                 videoHidden={!session.camEnabled}
+                networkQuality={session.localNetworkQuality}
               />
               {session.participants.map((p) => (
                 <VideoTile
@@ -226,6 +229,7 @@ export default function MeetingRoom({
                   label={p.display_name}
                   speaking={session.activeSpeakers.has(p.participant_id)}
                   handRaised={session.raisedHands.has(p.participant_id)}
+                  networkQuality={session.participantQuality.get(p.participant_id)}
                 />
               ))}
             </Box>
