@@ -16,6 +16,8 @@ export const LOCALES = [
   { code: "en", label: "English" },
   { code: "ar", label: "العربية (Arabic)" },
   { code: "ur", label: "اردو (Urdu)" },
+  { code: "fa", label: "فارسی (Persian)" },
+  { code: "ps", label: "پښتو (Pashto)" },
   { code: "fr", label: "Français (French)" },
   { code: "tr", label: "Türkçe (Turkish)" },
 ] as const;
