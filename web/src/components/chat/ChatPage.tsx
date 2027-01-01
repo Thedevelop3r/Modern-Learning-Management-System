@@ -23,6 +23,7 @@ import FlagOutlinedIcon from "@mui/icons-material/FlagOutlined";
 import PersonAddOutlinedIcon from "@mui/icons-material/PersonAddOutlined";
 import LogoutOutlinedIcon from "@mui/icons-material/LogoutOutlined";
 import GlassCard from "@/components/ui/GlassCard";
+import UserAvatar from "@/components/ui/UserAvatar";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
@@ -376,32 +377,46 @@ function MessageThread({ conversation }: { conversation: Conversation }) {
           {(messagesQuery.data ?? []).map((m) => {
             const mine = m.sender_user_id === me?.id;
             return (
-              <Stack key={m.id} alignItems={mine ? "flex-end" : "flex-start"}>
-                <Box
-                  sx={{
-                    maxWidth: "75%",
-                    p: 1.25,
-                    borderRadius: 2,
-                    bgcolor: mine ? "primary.main" : "action.hover",
-                    color: mine ? "primary.contrastText" : "text.primary",
-                  }}
-                >
-                  {!mine ? (
-                    <Typography variant="caption" sx={{ fontWeight: 700, display: "block" }}>
-                      {m.sender_display_name}
+              <Stack
+                key={m.id}
+                direction="row"
+                spacing={1}
+                alignItems="flex-end"
+                justifyContent={mine ? "flex-end" : "flex-start"}
+              >
+                {!mine ? (
+                  <UserAvatar
+                    userId={m.sender_user_id}
+                    name={m.sender_display_name}
+                    size={28}
+                  />
+                ) : null}
+                <Stack alignItems={mine ? "flex-end" : "flex-start"} sx={{ maxWidth: "75%" }}>
+                  <Box
+                    sx={{
+                      p: 1.25,
+                      borderRadius: 2,
+                      bgcolor: mine ? "primary.main" : "action.hover",
+                      color: mine ? "primary.contrastText" : "text.primary",
+                    }}
+                  >
+                    {!mine ? (
+                      <Typography variant="caption" sx={{ fontWeight: 700, display: "block" }}>
+                        {m.sender_display_name}
+                      </Typography>
+                    ) : null}
+                    <Typography variant="body2">{m.body}</Typography>
+                  </Box>
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <Typography variant="caption" color="text.secondary">
+                      {new Date(m.created_at).toLocaleTimeString()}
                     </Typography>
-                  ) : null}
-                  <Typography variant="body2">{m.body}</Typography>
-                </Box>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Typography variant="caption" color="text.secondary">
-                    {new Date(m.created_at).toLocaleTimeString()}
-                  </Typography>
-                  {!mine ? (
-                    <IconButton size="small" aria-label="Report message" onClick={() => setReporting(m)}>
-                      <FlagOutlinedIcon sx={{ fontSize: 14 }} />
-                    </IconButton>
-                  ) : null}
+                    {!mine ? (
+                      <IconButton size="small" aria-label="Report message" onClick={() => setReporting(m)}>
+                        <FlagOutlinedIcon sx={{ fontSize: 14 }} />
+                      </IconButton>
+                    ) : null}
+                  </Stack>
                 </Stack>
               </Stack>
             );

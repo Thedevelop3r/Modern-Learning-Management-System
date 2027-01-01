@@ -43,6 +43,7 @@ export type Me = {
   must_change_password: boolean;
   two_factor_enabled: boolean;
   two_factor_required: boolean;
+  avatar_url?: string | null;
   roles: string[];
   permissions: string[];
   organization: OrganizationSummary;

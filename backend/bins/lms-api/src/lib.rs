@@ -16,6 +16,7 @@ pub mod attendance;
 pub mod audit;
 pub mod auth;
 pub mod authz;
+pub mod avatars;
 pub mod calculation;
 pub mod calendar;
 pub mod calendar_feed;
@@ -323,6 +324,7 @@ pub fn app(state: AppState, http: &HttpSettings) -> Router {
         .merge(library::routes())
         .merge(custom_fields::routes())
         .merge(certificates::routes())
+        .merge(avatars::routes())
         .merge(usage::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
