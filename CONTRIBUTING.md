@@ -149,6 +149,17 @@ There is no hosted CI. **Run these yourself before opening a pull
 request.** Reviewers run them too, and a pull request that fails them
 will not be merged.
 
+You can run every check in one command with `scripts/check.sh` (or pass
+`--backend` / `--web` to check only one side):
+
+```sh
+./scripts/check.sh
+./scripts/check.sh --backend
+./scripts/check.sh --web
+```
+
+Or run the commands individually:
+
 ```sh
 # backend/ (the tests need Docker running)
 cargo fmt --all --check
