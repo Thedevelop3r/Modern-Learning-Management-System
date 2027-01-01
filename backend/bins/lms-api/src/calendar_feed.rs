@@ -103,11 +103,12 @@ async fn resolve_range(
     Ok((from, to))
 }
 
-/// Every calendar event for `student_user_id` in `[from, to]`, newest
-/// first by start time.
+/// Every calendar event for `user_id` in `[from, to]`, earliest
+/// first by start time. Covers both student enrollments and staff
+/// section assignments, plus scheduled live sessions and meetings.
 async fn calendar_events(
     conn: &mut PgConnection,
-    student_user_id: Uuid,
+    user_id: Uuid,
     from: &str,
     to: &str,
 ) -> Result<Vec<CalendarEvent>, ApiError> {
@@ -134,11 +135,18 @@ async fn calendar_events(
          JOIN sections s ON s.id = tp.section_id \
          JOIN course_offerings o ON o.id = s.offering_id \
          JOIN courses c ON c.id = o.course_id \
-         JOIN enrollments e ON e.section_id = s.id \
-         WHERE e.student_user_id = $1 AND e.status = 'active' \
+         WHERE ( \
+             EXISTS ( \
+                 SELECT 1 FROM enrollments e \
+                 WHERE e.section_id = s.id AND e.student_user_id = $1 AND e.status = 'active' \
+             ) OR EXISTS ( \
+                 SELECT 1 FROM role_assignments ra \
+                 WHERE ra.scope_type = 'section' AND ra.scope_id = s.id AND ra.user_id = $1 \
+             ) \
+         ) \
          ORDER BY gs, tp.starts_at",
     )
-    .bind(student_user_id)
+    .bind(user_id)
     .bind(from)
     .bind(to)
     .fetch_all(&mut *conn)
@@ -177,7 +185,7 @@ async fn calendar_events(
            AND a.due_at >= $2::date AND a.due_at < ($3::date + interval '1 day') \
          ORDER BY a.due_at",
     )
-    .bind(student_user_id)
+    .bind(user_id)
     .bind(from)
     .bind(to)
     .fetch_all(&mut *conn)
@@ -208,7 +216,7 @@ async fn calendar_events(
            AND q.due_at >= $2::date AND q.due_at < ($3::date + interval '1 day') \
          ORDER BY q.due_at",
     )
-    .bind(student_user_id)
+    .bind(user_id)
     .bind(from)
     .bind(to)
     .fetch_all(&mut *conn)
@@ -245,12 +253,19 @@ async fn calendar_events(
          JOIN sections s ON s.id = ex.section_id \
          JOIN course_offerings o ON o.id = s.offering_id \
          JOIN courses c ON c.id = o.course_id \
-         JOIN enrollments e ON e.section_id = s.id \
-         WHERE e.student_user_id = $1 AND e.status = 'active' \
+         WHERE ( \
+             EXISTS ( \
+                 SELECT 1 FROM enrollments e \
+                 WHERE e.section_id = s.id AND e.student_user_id = $1 AND e.status = 'active' \
+             ) OR EXISTS ( \
+                 SELECT 1 FROM role_assignments ra \
+                 WHERE ra.scope_type = 'section' AND ra.scope_id = s.id AND ra.user_id = $1 \
+             ) OR ex.created_by = $1 \
+         ) \
            AND ex.exam_date >= $2::date AND ex.exam_date <= $3::date \
          ORDER BY ex.exam_date, ex.starts_at",
     )
-    .bind(student_user_id)
+    .bind(user_id)
     .bind(from)
     .bind(to)
     .fetch_all(&mut *conn)
@@ -265,6 +280,95 @@ async fn calendar_events(
             location: exam.room,
             course_code: exam.course_code,
             section_code: exam.section_code,
+        });
+    }
+
+    #[derive(sqlx::FromRow)]
+    struct LiveSessionRow {
+        id: Uuid,
+        title: String,
+        starts_at: String,
+        ends_at: String,
+        section_code: String,
+        course_code: String,
+    }
+    let live_sessions: Vec<LiveSessionRow> = sqlx::query_as(
+        "SELECT ls.id, ls.title, \
+         to_char(ls.starts_at, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS starts_at, \
+         to_char(ls.ends_at, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS ends_at, \
+         s.code AS section_code, c.code AS course_code \
+         FROM live_sessions ls \
+         JOIN sections s ON s.id = ls.section_id \
+         JOIN course_offerings o ON o.id = s.offering_id \
+         JOIN courses c ON c.id = o.course_id \
+         WHERE ( \
+             EXISTS ( \
+                 SELECT 1 FROM enrollments e \
+                 WHERE e.section_id = s.id AND e.student_user_id = $1 AND e.status = 'active' \
+             ) OR EXISTS ( \
+                 SELECT 1 FROM role_assignments ra \
+                 WHERE ra.scope_type = 'section' AND ra.scope_id = s.id AND ra.user_id = $1 \
+             ) OR ls.created_by = $1 \
+         ) \
+           AND ls.starts_at >= $2::date AND ls.starts_at < ($3::date + interval '1 day') \
+         ORDER BY ls.starts_at",
+    )
+    .bind(user_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *conn)
+    .await?;
+    for session in live_sessions {
+        events.push(CalendarEvent {
+            id: format!("live_session:{}", session.id),
+            kind: "live_session".to_owned(),
+            title: session.title,
+            starts_at: session.starts_at,
+            ends_at: Some(session.ends_at),
+            location: Some("Live class".to_owned()),
+            course_code: session.course_code,
+            section_code: session.section_code,
+        });
+    }
+
+    #[derive(sqlx::FromRow)]
+    struct MeetingRow {
+        id: Uuid,
+        kind: String,
+        title: String,
+        starts_at: String,
+        ends_at: String,
+    }
+    let meetings: Vec<MeetingRow> = sqlx::query_as(
+        "SELECT m.id, m.kind, m.title, \
+         to_char(m.starts_at, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS starts_at, \
+         to_char(m.ends_at, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS ends_at \
+         FROM meetings m \
+         JOIN meeting_participants mp ON mp.meeting_id = m.id \
+         WHERE mp.user_id = $1 \
+           AND m.starts_at >= $2::date AND m.starts_at < ($3::date + interval '1 day') \
+         ORDER BY m.starts_at",
+    )
+    .bind(user_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *conn)
+    .await?;
+    for meeting in meetings {
+        let label = if meeting.kind == "parent_teacher" {
+            "Parent-teacher"
+        } else {
+            "Staff meeting"
+        };
+        events.push(CalendarEvent {
+            id: format!("meeting:{}", meeting.id),
+            kind: "meeting".to_owned(),
+            title: meeting.title,
+            starts_at: meeting.starts_at,
+            ends_at: Some(meeting.ends_at),
+            location: Some(label.to_owned()),
+            course_code: label.to_owned(),
+            section_code: String::new(),
         });
     }
 
@@ -371,10 +475,14 @@ fn render_ics(events: &[CalendarEvent], dtstamp: &str) -> String {
         if let Some(location) = &event.location {
             out.push_str(&format!("LOCATION:{}\r\n", escape_ics_text(location)));
         }
-        out.push_str(&format!(
-            "DESCRIPTION:{}\r\n",
-            escape_ics_text(&format!("{} · {}", event.course_code, event.section_code))
-        ));
+        let description = if event.section_code.is_empty() {
+            event.course_code.clone()
+        } else {
+            format!("{} · {}", event.course_code, event.section_code)
+        };
+        if !description.is_empty() {
+            out.push_str(&format!("DESCRIPTION:{}\r\n", escape_ics_text(&description)));
+        }
         out.push_str("END:VEVENT\r\n");
     }
     out.push_str("END:VCALENDAR\r\n");

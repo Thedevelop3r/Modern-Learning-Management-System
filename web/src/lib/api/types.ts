@@ -409,7 +409,7 @@ export type AcademicYear = {
 
 export type CalendarEvent = {
   id: string;
-  /** `class`, `assignment`, `quiz` or `exam`. */
+  /** `class`, `assignment`, `quiz`, `exam`, `live_session`, `meeting`, or `holiday`. */
   kind: string;
   title: string;
   starts_at: string;
