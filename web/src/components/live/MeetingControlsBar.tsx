@@ -13,9 +13,18 @@ import PanToolOutlinedIcon from "@mui/icons-material/PanToolOutlined";
 import GroupOutlinedIcon from "@mui/icons-material/GroupOutlined";
 import GestureOutlinedIcon from "@mui/icons-material/GestureOutlined";
 import CodeOutlinedIcon from "@mui/icons-material/CodeOutlined";
+import KeyboardOutlinedIcon from "@mui/icons-material/KeyboardOutlined";
 import CallEndOutlinedIcon from "@mui/icons-material/CallEndOutlined";
 
 export type SidePanel = "participants" | "canvas" | "ide" | null;
+
+const focusRingSx = {
+  "&:focus-visible": {
+    outline: "2px solid",
+    outlineColor: "primary.main",
+    outlineOffset: 2,
+  },
+} as const;
 
 export default function MeetingControlsBar({
   canPublish,
@@ -29,6 +38,7 @@ export default function MeetingControlsBar({
   onToggleCam,
   onToggleScreenShare,
   onToggleHand,
+  onOpenShortcuts,
   onLeave,
 }: {
   canPublish: boolean;
@@ -42,10 +52,18 @@ export default function MeetingControlsBar({
   onToggleCam: () => void;
   onToggleScreenShare: () => void;
   onToggleHand: () => void;
+  onOpenShortcuts?: () => void;
   onLeave: () => void;
 }) {
+  const micLabel = micEnabled ? "Mute microphone (M)" : "Unmute microphone (M)";
+  const camLabel = camEnabled ? "Turn camera off (V)" : "Turn camera on (V)";
+  const shareLabel = screenSharing ? "Stop sharing screen (S)" : "Share screen (S)";
+  const handLabel = handRaised ? "Lower hand (H)" : "Raise hand (H)";
+
   return (
     <Stack
+      role="toolbar"
+      aria-label="Meeting controls"
       direction="row"
       spacing={1}
       alignItems="center"
@@ -54,25 +72,49 @@ export default function MeetingControlsBar({
     >
       {canPublish ? (
         <>
-          <Tooltip title={micEnabled ? "Mute mic" : "Unmute mic"}>
-            <IconButton color={micEnabled ? "default" : "error"} onClick={onToggleMic}>
+          <Tooltip title={micLabel}>
+            <IconButton
+              aria-label={micLabel}
+              aria-pressed={!micEnabled}
+              color={micEnabled ? "default" : "error"}
+              onClick={onToggleMic}
+              sx={focusRingSx}
+            >
               {micEnabled ? <MicOutlinedIcon /> : <MicOffOutlinedIcon />}
             </IconButton>
           </Tooltip>
-          <Tooltip title={camEnabled ? "Turn camera off" : "Turn camera on"}>
-            <IconButton color={camEnabled ? "default" : "error"} onClick={onToggleCam}>
+          <Tooltip title={camLabel}>
+            <IconButton
+              aria-label={camLabel}
+              aria-pressed={!camEnabled}
+              color={camEnabled ? "default" : "error"}
+              onClick={onToggleCam}
+              sx={focusRingSx}
+            >
               {camEnabled ? <VideocamOutlinedIcon /> : <VideocamOffOutlinedIcon />}
             </IconButton>
           </Tooltip>
-          <Tooltip title={screenSharing ? "Stop sharing" : "Share screen"}>
-            <IconButton color={screenSharing ? "primary" : "default"} onClick={onToggleScreenShare}>
+          <Tooltip title={shareLabel}>
+            <IconButton
+              aria-label={shareLabel}
+              aria-pressed={screenSharing}
+              color={screenSharing ? "primary" : "default"}
+              onClick={onToggleScreenShare}
+              sx={focusRingSx}
+            >
               {screenSharing ? <StopScreenShareOutlinedIcon /> : <ScreenShareOutlinedIcon />}
             </IconButton>
           </Tooltip>
         </>
       ) : (
-        <Tooltip title={handRaised ? "Lower hand" : "Raise hand"}>
-          <IconButton color={handRaised ? "warning" : "default"} onClick={onToggleHand}>
+        <Tooltip title={handLabel}>
+          <IconButton
+            aria-label={handLabel}
+            aria-pressed={handRaised}
+            color={handRaised ? "warning" : "default"}
+            onClick={onToggleHand}
+            sx={focusRingSx}
+          >
             <PanToolOutlinedIcon />
           </IconButton>
         </Tooltip>
@@ -80,25 +122,57 @@ export default function MeetingControlsBar({
 
       <Tooltip title="Participants">
         <IconButton
+          aria-label="Participants panel"
+          aria-pressed={activePanel === "participants"}
           color={activePanel === "participants" ? "primary" : "default"}
           onClick={() => onTogglePanel("participants")}
+          sx={focusRingSx}
         >
           <GroupOutlinedIcon />
         </IconButton>
       </Tooltip>
       <Tooltip title="Canvas">
-        <IconButton color={activePanel === "canvas" ? "primary" : "default"} onClick={() => onTogglePanel("canvas")}>
+        <IconButton
+          aria-label="Collaborative canvas panel"
+          aria-pressed={activePanel === "canvas"}
+          color={activePanel === "canvas" ? "primary" : "default"}
+          onClick={() => onTogglePanel("canvas")}
+          sx={focusRingSx}
+        >
           <GestureOutlinedIcon />
         </IconButton>
       </Tooltip>
       <Tooltip title="IDE">
-        <IconButton color={activePanel === "ide" ? "primary" : "default"} onClick={() => onTogglePanel("ide")}>
+        <IconButton
+          aria-label="Integrated IDE panel"
+          aria-pressed={activePanel === "ide"}
+          color={activePanel === "ide" ? "primary" : "default"}
+          onClick={() => onTogglePanel("ide")}
+          sx={focusRingSx}
+        >
           <CodeOutlinedIcon />
         </IconButton>
       </Tooltip>
 
-      <Tooltip title="Leave">
-        <IconButton color="error" onClick={onLeave} sx={{ ml: 1 }}>
+      {onOpenShortcuts ? (
+        <Tooltip title="Keyboard shortcuts (?)">
+          <IconButton
+            aria-label="Keyboard shortcuts"
+            onClick={onOpenShortcuts}
+            sx={focusRingSx}
+          >
+            <KeyboardOutlinedIcon />
+          </IconButton>
+        </Tooltip>
+      ) : null}
+
+      <Tooltip title="Leave meeting">
+        <IconButton
+          aria-label="Leave meeting"
+          color="error"
+          onClick={onLeave}
+          sx={{ ...focusRingSx, ml: 1 }}
+        >
           <CallEndOutlinedIcon />
         </IconButton>
       </Tooltip>
