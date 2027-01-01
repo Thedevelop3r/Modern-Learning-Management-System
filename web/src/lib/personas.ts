@@ -131,6 +131,7 @@ export const personas: Record<PersonaKey, Persona> = {
     nav: [
       { label: "Overview", href: "/staff", icon: DashboardOutlinedIcon },
       { label: "Classes", href: "/staff/classes", icon: ClassOutlinedIcon },
+      { label: "Calendar", href: "/staff/calendar", icon: CalendarMonthOutlinedIcon },
       { label: "Gradebook", href: "/staff/gradebook", icon: AssignmentOutlinedIcon },
       { label: "Leave", href: "/staff/leave", icon: EventBusyOutlinedIcon },
       { label: "Mail", href: "/staff/mail", icon: MailOutlineIcon },
