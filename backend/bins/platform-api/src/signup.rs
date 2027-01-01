@@ -26,7 +26,7 @@ use mlms_fakemail::CreatedVia;
 use crate::AppState;
 
 /// Locales bundled with the app (PLAN.md §4). Tenants can add translations later.
-const SUPPORTED_LOCALES: &[&str] = &["en", "ar", "ur"];
+const SUPPORTED_LOCALES: &[&str] = &["en", "ar", "ur", "fr", "tr"];
 /// Countries blocked at signup until a suitable data region exists (PLAN.md §8).
 const BLOCKED_COUNTRIES: &[&str] = &["RU"];
 const MIN_PASSWORD_CHARS: usize = 12;
