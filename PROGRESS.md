@@ -69,9 +69,9 @@ One Next.js app in `web/` serves every role.
 | Platform console | ✅ | Organisations, migrations, impersonation, support notes |
 | Admission portal and applicant accounts | ✅ | |
 | Live-class meeting room | ✅ | Tested in a browser with a host and a student |
-| Overview dashboards | 🟡 | The home page of each portal shows sample figures from `src/lib/mock-data.ts` |
+| Overview dashboards | ✅ | Live figures wired across organisation, staff, student, and platform overviews |
 | Platform settings page | 🟡 | Shows a "coming soon" placeholder |
-| Staying signed in after a page reload | 🟡 | Works on the live-class page only |
+| Staying signed in after a page reload | ✅ | Restored from httpOnly refresh cookies across all portals |
 
 **Tests:** about 250 unit and component tests (Vitest). Lint, type checks
 and the production build pass.
@@ -92,8 +92,6 @@ and the production build pass.
 
 These are known and open. None of them is hidden in the code.
 
-- **Overview dashboards use sample data.** The figures on the four portal
-  home pages are not real yet. The detailed screens behind them are.
 - **No real external service has been used yet.** Amazon SES (school email
   domains), Firebase and Apple push, and key management are written and
   unit-tested, but never run against real accounts.
