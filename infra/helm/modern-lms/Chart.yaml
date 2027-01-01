@@ -1,0 +1,6 @@
+apiVersion: v2
+name: modern-lms
+description: Production Helm chart for Modern LMS (lms-api, platform-api, provisioner, workers, media-sfu, migrator, and web)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
