@@ -34,7 +34,18 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 COPY infra/docker/healthcheck.rs /tmp/healthcheck.rs
 RUN rustc -O /tmp/healthcheck.rs -o /healthcheck
 
-FROM gcr.io/distroless/cc-debian12:nonroot
+FROM debian:bookworm-slim AS workers
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 65532 --no-create-home nonroot
+COPY --from=build /service /service
+COPY --from=build /healthcheck /healthcheck
+USER nonroot
+EXPOSE 8080
+ENTRYPOINT ["/service"]
+
+FROM gcr.io/distroless/cc-debian12:nonroot AS runtime
 COPY --from=build /service /service
 COPY --from=build /healthcheck /healthcheck
 USER nonroot

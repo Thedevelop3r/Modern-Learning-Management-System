@@ -54,11 +54,13 @@ export default function MeetingRoom({
   sessionId,
   sessionTitle,
   joinInfo,
+  recordingEnabled = false,
   onLeave,
 }: {
   sessionId: string;
   sessionTitle: string;
   joinInfo: JoinRoomResponse;
+  recordingEnabled?: boolean;
   onLeave: () => void;
 }) {
   const session = useSfuSession(joinInfo);
@@ -140,9 +142,42 @@ export default function MeetingRoom({
         sx={{ px: 2, py: 1.5, color: "#fff" }}
       >
         <Stack>
-          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-            {sessionTitle}
-          </Typography>
+          <Stack direction="row" spacing={1.25} alignItems="center">
+            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+              {sessionTitle}
+            </Typography>
+            {recordingEnabled ? (
+              <Stack
+                direction="row"
+                spacing={0.75}
+                alignItems="center"
+                role="status"
+                aria-label="This session is being recorded"
+                sx={{
+                  px: 1,
+                  py: 0.25,
+                  borderRadius: 99,
+                  bgcolor: "rgba(239, 68, 68, 0.2)",
+                  border: "1px solid rgba(239, 68, 68, 0.6)",
+                }}
+              >
+                <Box
+                  sx={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: "50%",
+                    bgcolor: "#EF4444",
+                  }}
+                />
+                <Typography
+                  variant="caption"
+                  sx={{ color: "#FCA5A5", fontWeight: 700, letterSpacing: "0.02em" }}
+                >
+                  Recording
+                </Typography>
+              </Stack>
+            ) : null}
+          </Stack>
           <Typography variant="caption" sx={{ color: "grey.500" }}>
             {session.status === "connecting"
               ? "Connecting…"

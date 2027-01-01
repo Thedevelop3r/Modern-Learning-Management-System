@@ -143,6 +143,7 @@ export default function LiveMeetingPage() {
         sessionId={sessionId}
         sessionTitle={sessionQuery.data?.title ?? "Live session"}
         joinInfo={outcome.room}
+        recordingEnabled={sessionQuery.data?.recording_enabled ?? false}
         onLeave={leave}
       />
     );

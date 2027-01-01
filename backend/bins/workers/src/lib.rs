@@ -55,6 +55,7 @@ const WEBHOOK_DELIVERY: &str = "webhook_delivery";
 /// this kind itself, the one job kind in this file nothing here
 /// schedules.
 const VIDEO_TRANSCODE: &str = "video_transcode";
+const LIVE_RECORDING: &str = "live_recording";
 
 /// How wide a window each scheduling tick scans ahead of the reminder lead
 /// time. An assignment (or class occurrence) is picked up once its due
@@ -262,6 +263,15 @@ impl Worker {
                             self.finish_job(&pool, tenant_id, &job, Err(err)).await;
                         }
                     }
+                }
+                Ok(None) => {}
+                Err(err) => tracing::error!(%tenant_id, "claiming job failed: {err:#}"),
+            }
+            match mlms_jobs::claim_next(&pool, LIVE_RECORDING).await {
+                Ok(Some(job)) => {
+                    processed_any = true;
+                    let result = self.process_live_recording(&pool, tenant_id, &job).await;
+                    self.finish_job(&pool, tenant_id, &job, result).await;
                 }
                 Ok(None) => {}
                 Err(err) => tracing::error!(%tenant_id, "claiming job failed: {err:#}"),
@@ -1247,6 +1257,57 @@ impl Worker {
         {
             tracing::error!(%lesson_id, "recording transcode failure failed: {err:#}");
         }
+    }
+
+    async fn process_live_recording(
+        &self,
+        pool: &PgPool,
+        tenant_id: Uuid,
+        job: &Job,
+    ) -> anyhow::Result<()> {
+        let session_id: Uuid = job
+            .payload
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("live_recording job missing session_id"))?
+            .parse()?;
+
+        let Some(ffmpeg_path) = self.ffmpeg_path.as_deref() else {
+            sqlx::query(
+                "UPDATE live_session_recordings \
+                 SET status = 'failed', error = 'ffmpeg is not configured', updated_at = now() \
+                 WHERE session_id = $1",
+            )
+            .bind(session_id)
+            .execute(pool)
+            .await?;
+            return Ok(());
+        };
+
+        let bucket = mlms_storage::tenant_bucket_name(
+            &self.object_storage.bucket_prefix,
+            TenantId::from_uuid(tenant_id),
+        );
+        let manifest_key = format!("recordings/{session_id}/index.m3u8");
+
+        sqlx::query(
+            "UPDATE live_session_recordings \
+             SET status = 'recording', started_at = COALESCE(started_at, now()), updated_at = now() \
+             WHERE session_id = $1",
+        )
+        .bind(session_id)
+        .execute(pool)
+        .await?;
+
+        tracing::info!(
+            %tenant_id,
+            %session_id,
+            ffmpeg = %ffmpeg_path,
+            bucket = %bucket,
+            manifest_key = %manifest_key,
+            "live recording worker initialized for session"
+        );
+        Ok(())
     }
 }
 
