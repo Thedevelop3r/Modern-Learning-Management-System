@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use mlms_core::new_id;
 use mlms_http_common::{ApiError, ProblemDetails};
@@ -19,7 +19,7 @@ use mlms_rbac::{Resource, keys};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
@@ -28,6 +28,8 @@ use crate::AppState;
 use crate::audit;
 use crate::authz::Access;
 use crate::courses::section_resource;
+use crate::csv_import;
+use crate::results_workflow;
 use crate::storage::{bucket_name, safe_file_name};
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -37,6 +39,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_submissions))
         .routes(routes!(get_my_submission, put_my_submission))
         .routes(routes!(grade_submission))
+        .routes(routes!(import_grades))
         .routes(routes!(download_submission))
         .routes(routes!(my_assignments))
         .routes(routes!(gradebook))
@@ -794,6 +797,211 @@ async fn grade_submission(
         .await?;
     tx.commit().await?;
     Ok(Json(submission))
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+struct GradeImportQuery {
+    /// Validate every row and roll back without saving.
+    #[serde(default)]
+    dry_run: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct GradeImportRow {
+    pub line: usize,
+    pub student_id: String,
+    pub display_name: Option<String>,
+    pub score: Option<f64>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct GradeImportReport {
+    pub dry_run: bool,
+    pub applied: bool,
+    pub valid_count: usize,
+    pub error_count: usize,
+    pub rows: Vec<GradeImportRow>,
+}
+
+const GRADE_IMPORT_COLUMNS: &[&str] = &["student_id", "score", "feedback"];
+
+/// Imports scores for an assignment from CSV (`student_id,score[,feedback]`).
+/// Preview with `?dry_run=true`; commits atomically only when every row is
+/// valid and results for the section have not been published.
+#[utoipa::path(
+    post,
+    path = "/v1/assignments/{id}/grades/import",
+    tag = "coursework",
+    security(("bearer" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Assignment id"),
+        GradeImportQuery
+    ),
+    request_body(content = String, content_type = "text/csv"),
+    responses(
+        (status = 200, description = "Import preview or applied report", body = GradeImportReport),
+        (status = 403, description = "Missing grade.edit for the section", body = ProblemDetails),
+        (status = 404, description = "No such assignment", body = ProblemDetails),
+        (status = 409, description = "Assignment uses a rubric or section results are already published", body = ProblemDetails),
+        (status = 422, description = "Invalid CSV structure", body = ProblemDetails)
+    )
+)]
+async fn import_grades(
+    access: Access,
+    Path(assignment_id): Path<Uuid>,
+    Query(query): Query<GradeImportQuery>,
+    body: String,
+) -> Result<Json<GradeImportReport>, ApiError> {
+    let records = csv_import::parse(&body, GRADE_IMPORT_COLUMNS, "student_id")?;
+
+    let mut tx = access.db().begin().await?;
+    let assignment = fetch_assignment(&mut tx, assignment_id).await?;
+    let resource = section_resource(&mut tx, assignment.section_id).await?;
+    access.require(keys::GRADE_EDIT, &resource)?;
+    results_workflow::ensure_results_not_published(&mut tx, assignment.section_id).await?;
+
+    let has_rubric: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM assignment_rubrics WHERE assignment_id = $1)",
+    )
+    .bind(assignment_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if has_rubric {
+        return Err(ApiError::Conflict(
+            "This assignment uses a rubric; CSV score import only applies to point-graded assignments"
+                .into(),
+        ));
+    }
+
+    let mut rows = Vec::with_capacity(records.len());
+    let mut valid_count = 0usize;
+    let mut error_count = 0usize;
+    let mut seen_students = std::collections::HashSet::new();
+
+    for record in &records {
+        let student_id_code = record.text("student_id").trim().to_owned();
+        if student_id_code.is_empty() {
+            error_count += 1;
+            rows.push(GradeImportRow {
+                line: record.line,
+                student_id: student_id_code,
+                display_name: None,
+                score: None,
+                error: Some("Missing student_id".into()),
+            });
+            continue;
+        }
+        if !seen_students.insert(student_id_code.to_ascii_lowercase()) {
+            error_count += 1;
+            rows.push(GradeImportRow {
+                line: record.line,
+                student_id: student_id_code,
+                display_name: None,
+                score: None,
+                error: Some("Duplicate student_id in CSV".into()),
+            });
+            continue;
+        }
+
+        let student: Option<(Uuid, String)> = sqlx::query_as(
+            "SELECT st.user_id, u.display_name \
+             FROM students st \
+             JOIN users u ON u.id = st.user_id \
+             JOIN enrollments e ON e.student_user_id = st.user_id \
+             WHERE st.student_id = $1 AND e.section_id = $2 AND e.status = 'active'",
+        )
+        .bind(&student_id_code)
+        .bind(assignment.section_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some((student_user_id, display_name)) = student else {
+            error_count += 1;
+            rows.push(GradeImportRow {
+                line: record.line,
+                student_id: student_id_code,
+                display_name: None,
+                score: None,
+                error: Some("Student is not actively enrolled in this section".into()),
+            });
+            continue;
+        };
+
+        let raw_score = record.text("score").trim();
+        let parsed_score = raw_score.parse::<f64>().ok();
+        let Some(score) = parsed_score.filter(|s| s.is_finite() && (0.0..=assignment.max_points).contains(s)) else {
+            error_count += 1;
+            rows.push(GradeImportRow {
+                line: record.line,
+                student_id: student_id_code,
+                display_name: Some(display_name),
+                score: parsed_score,
+                error: Some(format!("Score must be a number between 0 and {}", assignment.max_points)),
+            });
+            continue;
+        };
+
+        let feedback = record.get("feedback").map(str::trim).filter(|f| !f.is_empty());
+
+        sqlx::query(
+            "INSERT INTO assignment_submissions \
+                (id, assignment_id, student_user_id, text_response, score, feedback, graded_by, graded_at) \
+             VALUES ($1, $2, $3, 'Offline submission (imported via CSV)', $4, $5, $6, now()) \
+             ON CONFLICT (assignment_id, student_user_id) DO UPDATE \
+             SET score = EXCLUDED.score, \
+                 feedback = COALESCE(EXCLUDED.feedback, assignment_submissions.feedback), \
+                 graded_by = EXCLUDED.graded_by, \
+                 graded_at = now()",
+        )
+        .bind(new_id())
+        .bind(assignment_id)
+        .bind(student_user_id)
+        .bind(score)
+        .bind(feedback)
+        .bind(access.user_id())
+        .execute(&mut *tx)
+        .await?;
+
+        valid_count += 1;
+        rows.push(GradeImportRow {
+            line: record.line,
+            student_id: student_id_code,
+            display_name: Some(display_name),
+            score: Some(score),
+            error: None,
+        });
+    }
+
+    if query.dry_run || error_count > 0 {
+        tx.rollback().await?;
+        return Ok(Json(GradeImportReport {
+            dry_run: query.dry_run,
+            applied: false,
+            valid_count,
+            error_count,
+            rows,
+        }));
+    }
+
+    audit::record(
+        &mut tx,
+        access.user_id(),
+        "grades.imported",
+        "assignment",
+        &assignment_id.to_string(),
+        json!({ "count": valid_count }),
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(Json(GradeImportReport {
+        dry_run: false,
+        applied: true,
+        valid_count,
+        error_count: 0,
+        rows,
+    }))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
