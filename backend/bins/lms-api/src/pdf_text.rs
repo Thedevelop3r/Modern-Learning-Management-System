@@ -115,8 +115,62 @@ impl LatinMetrics {
 const ARABIC_REGULAR_BYTES: &[u8] =
     include_bytes!("../../../assets/fonts/NotoNaskhArabic-Regular.ttf");
 const ARABIC_BOLD_BYTES: &[u8] = include_bytes!("../../../assets/fonts/NotoNaskhArabic-Bold.ttf");
+const BENGALI_REGULAR_BYTES: &[u8] =
+    include_bytes!("../../../assets/fonts/NotoSansBengali-Regular.ttf");
+const BENGALI_BOLD_BYTES: &[u8] = include_bytes!("../../../assets/fonts/NotoSansBengali-Bold.ttf");
+const DEVANAGARI_REGULAR_BYTES: &[u8] =
+    include_bytes!("../../../assets/fonts/NotoSansDevanagari-Regular.ttf");
+const DEVANAGARI_BOLD_BYTES: &[u8] =
+    include_bytes!("../../../assets/fonts/NotoSansDevanagari-Bold.ttf");
 
-/// One weight of the embedded Arabic font: parsed twice, for two different
+/// Non-Latin scripts that require embedded Noto fonts and OpenType shaping via
+/// `rustybuzz`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShapedScript {
+    Arabic,
+    Bengali,
+    Devanagari,
+}
+
+impl ShapedScript {
+    pub(crate) fn is_rtl(self) -> bool {
+        matches!(self, Self::Arabic)
+    }
+
+    fn rustybuzz_script(self) -> rustybuzz::Script {
+        match self {
+            Self::Arabic => rustybuzz::script::ARABIC,
+            Self::Bengali => rustybuzz::script::BENGALI,
+            Self::Devanagari => rustybuzz::script::DEVANAGARI,
+        }
+    }
+
+    fn direction(self) -> rustybuzz::Direction {
+        if self.is_rtl() {
+            rustybuzz::Direction::RightToLeft
+        } else {
+            rustybuzz::Direction::LeftToRight
+        }
+    }
+
+    fn matches_char(self, c: char) -> bool {
+        match self {
+            Self::Arabic => is_arabic_script(c),
+            Self::Bengali => matches!(c as u32, 0x0980..=0x09FF),
+            Self::Devanagari => matches!(c as u32, 0x0900..=0x097F),
+        }
+    }
+
+    fn font_bytes(self) -> (&'static [u8], &'static [u8]) {
+        match self {
+            Self::Arabic => (ARABIC_REGULAR_BYTES, ARABIC_BOLD_BYTES),
+            Self::Bengali => (BENGALI_REGULAR_BYTES, BENGALI_BOLD_BYTES),
+            Self::Devanagari => (DEVANAGARI_REGULAR_BYTES, DEVANAGARI_BOLD_BYTES),
+        }
+    }
+}
+
+/// One weight of an embedded Noto font: parsed twice, for two different
 /// jobs that need the same bytes — `parsed` for `printpdf`'s own PDF
 /// embedding/subsetting, `face` for `rustybuzz`'s shaping.
 pub(crate) struct ArabicFace {
@@ -128,18 +182,19 @@ impl ArabicFace {
     fn load(bytes: &'static [u8]) -> Self {
         let mut warnings = Vec::new();
         let parsed = ParsedFont::from_bytes(bytes, 0, &mut warnings)
-            .expect("bundled Noto Naskh Arabic font must parse (see assets/fonts/README.md)");
+            .expect("bundled Noto font must parse (see assets/fonts/README.md)");
         let face = rustybuzz::Face::from_slice(bytes, 0)
-            .expect("bundled Noto Naskh Arabic font must parse for shaping");
+            .expect("bundled Noto font must parse for shaping");
         Self { parsed, face }
     }
 }
 
-/// Both weights of the embedded Arabic font, loaded and registered with a
-/// document in one step, so `rtl_line_ops` only ever needs one reference
+/// Both weights of an embedded script font, loaded and registered with a
+/// document in one step, so `shaped_line_ops` only ever needs one reference
 /// (keeping its own argument count within `clippy::too_many_arguments`)
 /// instead of the font data and its document-specific ids separately.
 pub(crate) struct ArabicFonts {
+    script: ShapedScript,
     regular: ArabicFace,
     bold: ArabicFace,
     regular_id: FontId,
@@ -149,17 +204,27 @@ pub(crate) struct ArabicFonts {
 
 impl ArabicFonts {
     pub(crate) fn load(doc: &mut PdfDocument) -> Self {
-        let regular = ArabicFace::load(ARABIC_REGULAR_BYTES);
-        let bold = ArabicFace::load(ARABIC_BOLD_BYTES);
+        Self::load_script(doc, ShapedScript::Arabic)
+    }
+
+    pub(crate) fn load_script(doc: &mut PdfDocument, script: ShapedScript) -> Self {
+        let (reg_bytes, bold_bytes) = script.font_bytes();
+        let regular = ArabicFace::load(reg_bytes);
+        let bold = ArabicFace::load(bold_bytes);
         let regular_id = doc.add_font(&regular.parsed);
         let bold_id = doc.add_font(&bold.parsed);
         Self {
+            script,
             regular,
             bold,
             regular_id,
             bold_id,
             latin: LatinMetrics::load(),
         }
+    }
+
+    pub(crate) fn is_rtl(&self) -> bool {
+        self.script.is_rtl()
     }
 }
 
@@ -191,24 +256,24 @@ fn is_arabic_script(c: char) -> bool {
 /// Unicode bidi resolution (see its own doc comment), so the only way to
 /// keep a numeric run in its actual left-to-right order is to never hand
 /// it to the Arabic shaper at all.
-fn script_runs(text: &str) -> Vec<(bool, &str)> {
+fn script_runs_for(script: ShapedScript, text: &str) -> Vec<(bool, &str)> {
     let mut runs = Vec::new();
     let mut current: Option<bool> = None;
     let mut start = 0;
     for (i, c) in text.char_indices() {
-        let decisive = if is_arabic_script(c) {
+        let decisive = if script.matches_char(c) {
             Some(true)
         } else if c.is_ascii_alphanumeric() || c == '—' {
             Some(false)
         } else {
             None
         };
-        if let Some(is_arabic) = decisive
-            && current.is_some_and(|cur| cur != is_arabic)
+        if let Some(is_shaped) = decisive
+            && current.is_some_and(|cur| cur != is_shaped)
         {
             runs.push((current.expect("checked above"), &text[start..i]));
             start = i;
-            current = Some(is_arabic);
+            current = Some(is_shaped);
         } else if decisive.is_some() && current.is_none() {
             current = decisive;
         }
@@ -217,15 +282,19 @@ fn script_runs(text: &str) -> Vec<(bool, &str)> {
     runs
 }
 
-/// Shapes one Arabic-script run against `face`: joined letterforms and
-/// ligatures via OpenType GSUB, always right-to-left (Arabic has no other
-/// direction), with each glyph's `cid` set to its first source character
+#[cfg(test)]
+fn script_runs(text: &str) -> Vec<(bool, &str)> {
+    script_runs_for(ShapedScript::Arabic, text)
+}
+
+/// Shapes one script run against `face` via OpenType GSUB using the script's
+/// native direction, setting each glyph's `cid` to its first source character
 /// so the PDF's ToUnicode map still round-trips for copy-paste.
-fn shape_arabic_run(face: &rustybuzz::Face, text: &str) -> Vec<Codepoint> {
+fn shape_script_run(face: &rustybuzz::Face, script: ShapedScript, text: &str) -> Vec<Codepoint> {
     let mut buffer = rustybuzz::UnicodeBuffer::new();
     buffer.push_str(text);
-    buffer.set_direction(rustybuzz::Direction::RightToLeft);
-    buffer.set_script(rustybuzz::script::ARABIC);
+    buffer.set_direction(script.direction());
+    buffer.set_script(script.rustybuzz_script());
     let shaped = rustybuzz::shape(face, &[], buffer);
     shaped
         .glyph_infos()
@@ -244,37 +313,31 @@ fn shape_arabic_run(face: &rustybuzz::Face, text: &str) -> Vec<Codepoint> {
         .collect()
 }
 
-/// Total advance width of one Arabic-script run, in font units (summed
-/// from `rustybuzz`'s own shaped glyph positions, not `shape_arabic_run`'s
-/// render-only `Codepoint`s, which drop that information).
-fn arabic_run_advance_units(face: &rustybuzz::Face, text: &str) -> i32 {
+/// Total advance width of one shaped run, in font units.
+fn shaped_run_advance_units(face: &rustybuzz::Face, script: ShapedScript, text: &str) -> i32 {
     let mut buffer = rustybuzz::UnicodeBuffer::new();
     buffer.push_str(text);
-    buffer.set_direction(rustybuzz::Direction::RightToLeft);
-    buffer.set_script(rustybuzz::script::ARABIC);
+    buffer.set_direction(script.direction());
+    buffer.set_script(script.rustybuzz_script());
     let shaped = rustybuzz::shape(face, &[], buffer);
     shaped.glyph_positions().iter().map(|p| p.x_advance).sum()
 }
 
 /// The total rendered width of `text`, in points, exactly as `rtl_line_ops`
-/// would draw it at `size_pt` — what a right-margin-anchored line needs to
-/// know before it's drawn, to place its left edge. Mirrors `rtl_line_ops`'
-/// own per-run split by `script_runs`; a run's width doesn't depend on
-/// which visual order it's summed in, so unlike rendering this doesn't
-/// need to reverse them.
+/// would draw it at `size_pt`.
 pub(crate) fn rtl_line_width_pt(arabic: &ArabicFonts, bold: bool, size_pt: f32, text: &str) -> f32 {
     let face = if bold {
         &arabic.bold.face
     } else {
         &arabic.regular.face
     };
-    script_runs(text)
+    script_runs_for(arabic.script, text)
         .into_iter()
-        .map(|(is_arabic, run_text)| {
+        .map(|(is_shaped, run_text)| {
             if run_text.is_empty() {
                 0.0
-            } else if is_arabic {
-                let units = arabic_run_advance_units(face, run_text);
+            } else if is_shaped {
+                let units = shaped_run_advance_units(face, arabic.script, run_text);
                 units as f32 / face.units_per_em() as f32 * size_pt
             } else {
                 let (units, units_per_em) = arabic.latin.width_units(bold, run_text);
@@ -284,14 +347,9 @@ pub(crate) fn rtl_line_width_pt(arabic: &ArabicFonts, bold: bool, size_pt: f32, 
         .sum()
 }
 
-/// The `Op`s to show one line of possibly-mixed-script, right-to-left text
-/// at `(x_mm, y_mm)`: positions the cursor once, then alternates
-/// `SetFont`/`ShowText` per run — PDF's own text-showing operators advance
-/// the current position by whatever was just shown, so runs in different
-/// fonts still lay out contiguously without this needing to measure any
-/// run's width itself. Emitted in *visual* (left-to-right on the page)
-/// order: `script_runs`' logical-order runs, reversed (see this module's
-/// own doc comment on why that's the correct transform here).
+/// The `Op`s to show one line of possibly-mixed-script shaped text at `pos`.
+/// RTL scripts reverse the run order for visual left-to-right display; LTR
+/// Indic scripts keep logical order.
 pub(crate) fn rtl_line_ops(
     pos: Point,
     arabic: &ArabicFonts,
@@ -312,17 +370,25 @@ pub(crate) fn rtl_line_ops(
     } else {
         (&arabic.regular.face, &arabic.regular_id)
     };
-    for (is_arabic, run_text) in script_runs(text).into_iter().rev() {
+    let mut runs = script_runs_for(arabic.script, text);
+    if arabic.script.is_rtl() {
+        runs.reverse();
+    }
+    for (is_shaped, run_text) in runs {
         if run_text.is_empty() {
             continue;
         }
-        if is_arabic {
+        if is_shaped {
             ops.push(Op::SetFont {
                 font: PdfFontHandle::External(font_id.clone()),
                 size: Pt(size_pt),
             });
             ops.push(Op::ShowText {
-                items: vec![TextItem::GlyphIds(shape_arabic_run(face, run_text))],
+                items: vec![TextItem::GlyphIds(shape_script_run(
+                    face,
+                    arabic.script,
+                    run_text,
+                ))],
             });
         } else {
             ops.push(Op::SetFont {
