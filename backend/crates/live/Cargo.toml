@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 hmac.workspace = true
-jsonwebtoken.workspace = true
+mlms-jwt.workspace = true
 mlms-core.workspace = true
 serde.workspace = true
 sha1.workspace = true

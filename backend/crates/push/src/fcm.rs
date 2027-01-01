@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use mlms_jwt::{SigningKey, encode, validate_rs256_pem};
 use serde::{Deserialize, Serialize};
 
 use crate::{PushError, PushMessage, TokenCache, now_secs};
@@ -24,7 +24,7 @@ pub(crate) struct FcmSender {
     client: reqwest::Client,
     project_id: String,
     client_email: String,
-    key: EncodingKey,
+    private_key_pem: Vec<u8>,
     token: TokenCache,
 }
 
@@ -50,12 +50,12 @@ impl FcmSender {
         client_email: String,
         private_key_pem: &str,
     ) -> Result<Self, PushError> {
-        let key = EncodingKey::from_rsa_pem(private_key_pem.as_bytes()).map_err(PushError::new)?;
+        validate_rs256_pem(private_key_pem.as_bytes()).map_err(PushError::new)?;
         Ok(Self {
             client,
             project_id,
             client_email,
-            key,
+            private_key_pem: private_key_pem.as_bytes().to_vec(),
             token: TokenCache::new(),
         })
     }
@@ -72,7 +72,7 @@ impl FcmSender {
             iat: now,
             exp: now + 3600,
         };
-        encode(&Header::new(Algorithm::RS256), &claims, &self.key).map_err(PushError::new)
+        encode(None, &claims, SigningKey::Rs256Pem(&self.private_key_pem)).map_err(PushError::new)
     }
 
     async fn fetch_access_token(&self) -> Result<(String, Duration), PushError> {
@@ -163,7 +163,6 @@ fn is_unregistered_token(body: &serde_json::Value) -> bool {
 mod tests {
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    use jsonwebtoken::{DecodingKey, Validation, decode};
 
     use super::*;
 
@@ -215,8 +214,8 @@ mod tests {
         );
     }
 
-    /// Owned mirror of [`Assertion`], since `jsonwebtoken::decode` needs
-    /// `DeserializeOwned` and `Assertion` borrows.
+    /// Owned mirror of [`Assertion`], since `mlms_jwt::decode_rs256_spki_pem`
+    /// needs `DeserializeOwned` and `Assertion` borrows.
     #[derive(Deserialize)]
     struct DecodedAssertion {
         iss: String,
@@ -233,14 +232,11 @@ mod tests {
         // Real signature verification against the paired public key, not
         // just a shape check — this is what actually proves the RSA
         // signing path is correct.
-        let decoding =
-            DecodingKey::from_rsa_pem(TEST_PUBLIC_KEY.as_bytes()).expect("valid pub key");
-        let mut validation = Validation::new(Algorithm::RS256);
-        validation.set_audience(&[TOKEN_URL]);
-        validation.validate_exp = false;
-        let claims = decode::<DecodedAssertion>(&assertion, &decoding, &validation)
-            .expect("verifies")
-            .claims;
+        let claims = mlms_jwt::decode_rs256_spki_pem::<DecodedAssertion>(
+            &assertion,
+            TEST_PUBLIC_KEY.as_bytes(),
+        )
+        .expect("verifies");
         assert_eq!(claims.iss, "svc@test-project.iam.gserviceaccount.com");
         assert_eq!(claims.scope, SCOPE);
         assert_eq!(claims.aud, TOKEN_URL);
