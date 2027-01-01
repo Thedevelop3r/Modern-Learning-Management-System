@@ -5,6 +5,8 @@ import CssBaseline from "@mui/material/CssBaseline";
 import { ThemeProvider } from "@mui/material/styles";
 import { AppRouterCacheProvider } from "@mui/material-nextjs/v15-appRouter";
 import { buildTheme } from "./theme";
+import { rtlStylisPlugin } from "./rtlPlugin";
+import { useI18n } from "@/lib/i18n";
 
 type Mode = "dark" | "light";
 
@@ -23,6 +25,7 @@ export default function ThemeRegistry({ children }: { children: React.ReactNode 
   // Dark-first by default — the "techy" identity reads best dark; a viewer's
   // saved preference (if any) wins on the next paint.
   const [mode, setMode] = useState<Mode>("dark");
+  const { dir } = useI18n();
 
   useEffect(() => {
     try {
@@ -54,10 +57,16 @@ export default function ThemeRegistry({ children }: { children: React.ReactNode 
     [mode],
   );
 
-  const theme = useMemo(() => buildTheme(mode), [mode]);
+  const theme = useMemo(() => buildTheme(mode, dir), [mode, dir]);
 
   return (
-    <AppRouterCacheProvider options={{ key: "mui" }}>
+    <AppRouterCacheProvider
+      key={dir}
+      options={{
+        key: dir === "rtl" ? "muirtl" : "mui",
+        stylisPlugins: dir === "rtl" ? [rtlStylisPlugin] : [],
+      }}
+    >
       <ColorModeContext.Provider value={ctx}>
         <ThemeProvider theme={theme}>
           <CssBaseline />

@@ -81,6 +81,13 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
   const dir: "ltr" | "rtl" = isRtlLocale(locale) ? "rtl" : "ltr";
 
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.dir = dir;
+      document.documentElement.lang = locale;
+    }
+  }, [dir, locale]);
+
   const value = useMemo<I18nContextValue>(
     () => ({
       locale,
