@@ -34,12 +34,17 @@ const shared: ThemeOptions = {
 
 export function buildTheme(mode: "dark" | "light") {
   const s = mode === "dark" ? surface.dark : surface.light;
+  const isLight = mode === "light";
   return createTheme({
     ...shared,
     palette: {
       mode,
-      primary: { main: brand.indigo, light: "#818CF8", dark: "#4338CA" },
-      secondary: { main: brand.cyan, dark: "#0EA5C9" },
+      primary: isLight
+        ? { main: "#4F46E5", light: "#6366F1", dark: "#3730A3" }
+        : { main: brand.indigo, light: "#818CF8", dark: "#4338CA" },
+      secondary: isLight
+        ? { main: "#0E7490", light: "#0891B2", dark: "#155E75" }
+        : { main: brand.cyan, dark: "#0EA5C9" },
       background: {
         default: s.page,
         paper: s.raised,
@@ -50,7 +55,7 @@ export function buildTheme(mode: "dark" | "light") {
             text: { primary: "#F1F2F6", secondary: "#9AA0B4" },
           }
         : {
-            text: { primary: "#0F172A", secondary: "#51586B" },
+            text: { primary: "#0F172A", secondary: "#475569" },
           }),
     },
   });
