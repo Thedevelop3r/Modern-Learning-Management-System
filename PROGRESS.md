@@ -29,7 +29,7 @@ checked against a real service · ⬜ not started
 | Analytics | ✅ | Organisation analytics, at-risk flags |
 | Platform console | ✅ | Organisations, suspend or reactivate, impersonation, audit log, migrations |
 | Web app overview dashboards | 🟡 | The four home pages still show sample data |
-| Notifications | 🟡 | In-app works; browser push is not built |
+| Notifications | ✅ | In-app notifications, preferences, and Web Push opt-in with service worker |
 | Video | 🟡 | Upload transcoding exists but is off by default; recording is not built |
 | Sending email from a school's own domain | 🟡 | Domain setup exists; real delivery not yet checked |
 | Cloud integrations (Amazon SES, Firebase, Apple push) | 🟡 | Written and unit-tested, never run against real accounts |
