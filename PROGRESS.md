@@ -70,7 +70,7 @@ One Next.js app in `web/` serves every role.
 | Admission portal and applicant accounts | ✅ | |
 | Live-class meeting room | ✅ | Tested in a browser with a host and a student |
 | Overview dashboards | ✅ | Live figures wired across organisation, staff, student, and platform overviews |
-| Platform settings page | 🟡 | Shows a "coming soon" placeholder |
+| Platform settings page | ✅ | Manage platform admin and support staff accounts |
 | Staying signed in after a page reload | ✅ | Restored from httpOnly refresh cookies across all portals |
 
 **Tests:** about 250 unit and component tests (Vitest). Lint, type checks
