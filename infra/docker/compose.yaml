@@ -311,6 +311,7 @@ services:
     build:
       context: ../..
       dockerfile: infra/docker/backend.Dockerfile
+      target: workers
       args:
         BIN: workers
     restart: unless-stopped
@@ -325,7 +326,9 @@ services:
       # start before `migrator control` has created the control schema.
       migrator:
         condition: service_completed_successfully
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      MLMS_TRANSCODE__FFMPEG_PATH: /usr/bin/ffmpeg
     healthcheck:
       test: ["CMD", "/healthcheck", "proc"]
       interval: 10s

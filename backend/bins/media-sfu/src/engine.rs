@@ -903,11 +903,13 @@ impl Engine {
                     return;
                 };
                 local.add_remote(participant.participant_id);
-                for member in &local.members {
-                    if let Some(other) = self.participants.get(member) {
-                        other.send(ServerMessage::ParticipantJoined {
-                            participant: participant.clone(),
-                        });
+                if !participant.role.is_hidden() {
+                    for member in &local.members {
+                        if let Some(other) = self.participants.get(member) {
+                            other.send(ServerMessage::ParticipantJoined {
+                                participant: participant.clone(),
+                            });
+                        }
                     }
                 }
             }
@@ -983,19 +985,23 @@ impl Engine {
                     room.add_remote(other.participant_id);
                 }
             }
-            for member in &room.members {
-                if let Some(other) = self.participants.get(member) {
-                    other.send(ServerMessage::ParticipantJoined {
-                        participant: info.clone(),
-                    });
+            if !info.role.is_hidden() {
+                for member in &room.members {
+                    if let Some(other) = self.participants.get(member) {
+                        other.send(ServerMessage::ParticipantJoined {
+                            participant: info.clone(),
+                        });
+                    }
                 }
             }
             room.members.push(id);
         }
-        self.broadcast(|| ShardMessage::ParticipantJoined {
-            room: room_key.clone(),
-            participant: info.clone(),
-        });
+        if !info.role.is_hidden() {
+            self.broadcast(|| ShardMessage::ParticipantJoined {
+                room: room_key.clone(),
+                participant: info.clone(),
+            });
+        }
 
         tracing::info!(shard = self.shard, participant = id, room = %room_key, role = ?info.role, "participant joined");
         let tracks = existing.tracks.iter().map(TrackRecord::info).collect();
@@ -1046,9 +1052,15 @@ impl Engine {
         }
         self.update_membership_counters();
 
+        let visible_participants = existing
+            .participants
+            .into_iter()
+            .filter(|p| !p.role.is_hidden())
+            .collect();
+
         Ok(Joined {
             participant_id: id,
-            participants: existing.participants,
+            participants: visible_participants,
             tracks,
         })
     }
@@ -1805,12 +1817,14 @@ impl Engine {
                 self.rooms.remove(&room_key);
             }
         }
-        self.notify_departure(&room_key, id, &tracks);
-        self.broadcast(|| ShardMessage::ParticipantLeft {
-            room: room_key.clone(),
-            participant: id,
-            tracks: tracks.clone(),
-        });
+        if !participant.info.role.is_hidden() {
+            self.notify_departure(&room_key, id, &tracks);
+            self.broadcast(|| ShardMessage::ParticipantLeft {
+                room: room_key.clone(),
+                participant: id,
+                tracks: tracks.clone(),
+            });
+        }
 
         tracing::info!(shard = self.shard, participant = id, room = %room_key, "participant left");
         self.update_membership_counters();

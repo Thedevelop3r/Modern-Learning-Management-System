@@ -20,12 +20,17 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use std::time::Duration;
+
 use crate::AppState;
 use crate::audit;
 use crate::authz::Access;
 use crate::content::can_view;
 use crate::courses::section_resource;
 use crate::live::{JoinRoomResponse, capture_attendance, issue_room_response, user_display_name};
+
+pub const LIVE_RECORDING: &str = "live_recording";
+const RECORDING_PLAYBACK_TTL: Duration = Duration::from_secs(3600);
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -37,6 +42,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(my_live_sessions))
         .routes(routes!(join_live_session))
+        .routes(routes!(get_recording, delete_recording))
         .routes(routes!(list_cohosts, add_cohost))
         .routes(routes!(remove_cohost))
         .routes(routes!(list_waiting))
@@ -507,6 +513,27 @@ async fn join_live_session(
 
     let display_name = user_display_name(db, user_id).await?;
     capture_attendance(db, session.section_id, user_id).await?;
+    if session.recording_enabled {
+        let inserted = sqlx::query(
+            "INSERT INTO live_session_recordings (session_id, status) \
+             VALUES ($1, 'pending') ON CONFLICT (session_id) DO NOTHING",
+        )
+        .bind(id)
+        .execute(db)
+        .await;
+        if let Ok(res) = inserted
+            && res.rows_affected() > 0
+            && let Err(err) = mlms_jobs::enqueue(
+                db,
+                LIVE_RECORDING,
+                json!({ "session_id": id }),
+                Some(&id.to_string()),
+            )
+            .await
+        {
+            tracing::warn!(session_id = %id, error = %err, "enqueueing live recording failed");
+        }
+    }
     let role = if privileged {
         LiveRole::Host
     } else {
@@ -751,4 +778,141 @@ async fn deny_waiting(
     Path((id, user_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     decide_waiting(&access, id, user_id, "denied").await
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LiveSessionRecording {
+    pub session_id: Uuid,
+    pub status: String,
+    pub playback_url: Option<String>,
+    pub duration_secs: Option<i32>,
+    pub error: Option<String>,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct RecordingRow {
+    session_id: Uuid,
+    status: String,
+    manifest_key: Option<String>,
+    duration_secs: Option<i32>,
+    error: Option<String>,
+    started_at: Option<String>,
+    completed_at: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/live-sessions/{id}/recording",
+    tag = "live",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Live session id")),
+    responses(
+        (status = 200, description = "Recording status and playback URL when ready", body = LiveSessionRecording),
+        (status = 403, description = "Not enrolled or authorised for this section", body = ProblemDetails),
+        (status = 404, description = "No recording found for this live session", body = ProblemDetails)
+    )
+)]
+async fn get_recording(
+    State(state): State<AppState>,
+    access: Access,
+    Path(id): Path<Uuid>,
+) -> Result<Json<LiveSessionRecording>, ApiError> {
+    let mut conn = access.db().acquire().await?;
+    let session = fetch_session(&mut conn, id).await?;
+    if !can_view(&access, session.section_id).await? {
+        return Err(ApiError::Forbidden("You cannot view this section".into()));
+    }
+    let row: Option<RecordingRow> = sqlx::query_as(
+        "SELECT session_id, status, manifest_key, duration_secs, error, \
+                to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS started_at, \
+                to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS completed_at \
+         FROM live_session_recordings WHERE session_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    let Some(row) = row else {
+        return Err(ApiError::NotFound("No recording for this session".into()));
+    };
+
+    let playback_url = match (&row.status[..], &row.manifest_key) {
+        ("ready", Some(key)) => {
+            let bucket = crate::storage::bucket_name(&state, &access);
+            Some(
+                mlms_storage::presign_download(&state.storage, &bucket, key, RECORDING_PLAYBACK_TTL)
+                    .await
+                    .map_err(|err| ApiError::Internal(err.into()))?,
+            )
+        }
+        _ => None,
+    };
+
+    Ok(Json(LiveSessionRecording {
+        session_id: row.session_id,
+        status: row.status,
+        playback_url,
+        duration_secs: row.duration_secs,
+        error: row.error,
+        started_at: row.started_at,
+        completed_at: row.completed_at,
+    }))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/v1/live-sessions/{id}/recording",
+    tag = "live",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Live session id")),
+    responses(
+        (status = 204, description = "Recording deleted"),
+        (status = 403, description = "Missing live_session.host for the section", body = ProblemDetails),
+        (status = 404, description = "No recording found for this live session", body = ProblemDetails)
+    )
+)]
+async fn delete_recording(
+    State(state): State<AppState>,
+    access: Access,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let mut conn = access.db().acquire().await?;
+    let session = fetch_session(&mut conn, id).await?;
+    let resource = section_resource(&mut conn, session.section_id).await?;
+    access.require(keys::LIVE_SESSION_HOST, &resource)?;
+    drop(conn);
+
+    let mut tx = access.db().begin().await?;
+    let manifest_key: Option<Option<String>> = sqlx::query_scalar(
+        "DELETE FROM live_session_recordings WHERE session_id = $1 RETURNING manifest_key",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(manifest_key) = manifest_key else {
+        return Err(ApiError::NotFound("No recording for this session".into()));
+    };
+
+    audit::record(
+        &mut tx,
+        access.user_id(),
+        "live_session.recording_deleted",
+        "live_session",
+        &id.to_string(),
+        json!({}),
+    )
+    .await?;
+    tx.commit().await?;
+
+    if let Some(key) = manifest_key {
+        let bucket = crate::storage::bucket_name(&state, &access);
+        if let Err(err) = mlms_storage::delete_object(&state.storage, &bucket, &key).await {
+            tracing::warn!(session_id = %id, key = %key, error = %err, "deleting recording object failed");
+        }
+    }
+
+    Ok(StatusCode::NO_CONTENT)
 }

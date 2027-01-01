@@ -37,11 +37,18 @@ pub enum LiveRole {
     Speaker,
     /// Receives media only.
     Viewer,
+    /// Hidden backend subscriber that records the room; never appears in
+    /// participant presence lists and cannot publish.
+    Recorder,
 }
 
 impl LiveRole {
     pub fn can_publish(self) -> bool {
         matches!(self, LiveRole::Host | LiveRole::Speaker)
+    }
+
+    pub fn is_hidden(self) -> bool {
+        matches!(self, LiveRole::Recorder)
     }
 }
 
@@ -342,5 +349,9 @@ mod tests {
         assert!(LiveRole::Host.can_publish());
         assert!(LiveRole::Speaker.can_publish());
         assert!(!LiveRole::Viewer.can_publish());
+        assert!(!LiveRole::Recorder.can_publish());
+        assert!(!LiveRole::Host.is_hidden());
+        assert!(!LiveRole::Viewer.is_hidden());
+        assert!(LiveRole::Recorder.is_hidden());
     }
 }
