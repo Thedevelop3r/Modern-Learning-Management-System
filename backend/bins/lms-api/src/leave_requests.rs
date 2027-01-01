@@ -265,6 +265,7 @@ async fn fetch_pending(
 async fn notify_requester(
     tenant_db: &sqlx::PgPool,
     mailer: &mlms_mail::Mailer,
+    from: Option<&str>,
     pusher: &mlms_push::Pusher,
     requester_user_id: Uuid,
     title: &str,
@@ -294,7 +295,7 @@ async fn notify_requester(
             subject: title.to_owned(),
             text: body.to_owned(),
         };
-        if let Err(err) = mailer.send(message).await {
+        if let Err(err) = mailer.send_as(message, from).await {
             tracing::warn!(error = %err, email, "sending a leave decision email failed");
         }
     }
@@ -362,9 +363,15 @@ async fn approve_leave_request(
         .await?;
     tx.commit().await?;
 
+    let from = crate::mail_sender::sending_address(
+        &state.control,
+        access.user.tenant.record.context.tenant_id.as_uuid(),
+    )
+    .await;
     notify_requester(
         access.db(),
         &state.mailer,
+        from.as_deref(),
         &state.pusher,
         requester_user_id,
         "Your leave request was approved",
@@ -440,9 +447,15 @@ async fn reject_leave_request(
         .await?;
     tx.commit().await?;
 
+    let from = crate::mail_sender::sending_address(
+        &state.control,
+        access.user.tenant.record.context.tenant_id.as_uuid(),
+    )
+    .await;
     notify_requester(
         access.db(),
         &state.mailer,
+        from.as_deref(),
         &state.pusher,
         requester_user_id,
         "Your leave request was rejected",

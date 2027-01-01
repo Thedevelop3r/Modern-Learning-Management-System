@@ -289,9 +289,15 @@ async fn mark_attendance(
         .map(|(student_user_id, _, _)| *student_user_id)
         .collect();
     if !absent.is_empty() {
+        let from = crate::mail_sender::sending_address(
+            &state.control,
+            access.user.tenant.record.context.tenant_id.as_uuid(),
+        )
+        .await;
         notify_guardians_of_absence(
             access.db(),
             &state.mailer,
+            from.as_deref(),
             &state.pusher,
             section_id,
             &session_date,
@@ -311,6 +317,7 @@ async fn mark_attendance(
 async fn notify_guardians_of_absence(
     tenant_db: &sqlx::PgPool,
     mailer: &mlms_mail::Mailer,
+    from: Option<&str>,
     pusher: &mlms_push::Pusher,
     section_id: Uuid,
     session_date: &str,
@@ -377,7 +384,7 @@ async fn notify_guardians_of_absence(
                     subject: title.clone(),
                     text: body.clone(),
                 };
-                if let Err(err) = mailer.send(message).await {
+                if let Err(err) = mailer.send_as(message, from).await {
                     tracing::warn!(error = %err, email, "sending an absence email failed");
                 }
             }

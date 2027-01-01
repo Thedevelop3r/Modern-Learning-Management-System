@@ -31,7 +31,7 @@ checked against a real service · ⬜ not started
 | Web app overview dashboards | 🟡 | The four home pages still show sample data |
 | Notifications | ✅ | In-app notifications, preferences, and Web Push opt-in with service worker |
 | Video | 🟡 | Upload transcoding exists but is off by default; recording is not built |
-| Sending email from a school's own domain | 🟡 | Domain setup exists; real delivery not yet checked |
+| Sending email from a school's own domain | ✅ | Shared cached sender lookup across all email paths and periodic DNS recheck in provisioner |
 | Cloud integrations (Amazon SES, Firebase, Apple push) | 🟡 | Written and unit-tested, never run against real accounts |
 | Browser end-to-end tests | ⬜ | Only unit, component and API tests exist |
 | Production deployment (Kubernetes, Terraform) | ⬜ | Docker Compose only |

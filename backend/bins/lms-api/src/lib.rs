@@ -46,6 +46,7 @@ pub mod live_sessions;
 pub mod live_whiteboard;
 pub mod mail;
 pub mod mail_domains;
+pub mod mail_sender;
 pub mod meetings;
 pub mod notes;
 pub mod notifications;

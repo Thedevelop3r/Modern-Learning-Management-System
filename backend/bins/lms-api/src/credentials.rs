@@ -87,23 +87,6 @@ pub async fn send_to_user(
     Ok(send(state, tenant, &url, &details).await)
 }
 
-/// The organisation's own verified sending domain (PLAN.md §5), if it has
-/// one and it's actually verified -- otherwise `None`, so outgoing mail
-/// keeps using the platform's own shared address.
-async fn sending_address(state: &AppState, tenant: &Tenant) -> Option<String> {
-    let domain: Option<String> = sqlx::query_scalar(
-        "SELECT domain FROM mail_domains WHERE organization_id = $1 AND status = 'verified'",
-    )
-    .bind(tenant.record.context.tenant_id.as_uuid())
-    .fetch_optional(&state.control)
-    .await
-    .unwrap_or_else(|err| {
-        tracing::warn!("looking up the sending domain failed: {err}");
-        None
-    });
-    domain.map(|domain| format!("no-reply@{domain}"))
-}
-
 /// Emails sign-in details; returns whether the mail server accepted them.
 pub async fn send(
     state: &AppState,
@@ -111,7 +94,9 @@ pub async fn send(
     url: &str,
     details: &SignInDetails<'_>,
 ) -> bool {
-    let from = sending_address(state, tenant).await;
+    let from =
+        crate::mail_sender::sending_address(&state.control, tenant.record.context.tenant_id.as_uuid())
+            .await;
     match state
         .mailer
         .send_as(email(&tenant.record.name, url, details), from.as_deref())

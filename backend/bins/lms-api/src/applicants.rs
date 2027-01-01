@@ -277,7 +277,12 @@ async fn send_code(
              {organization} Admissions\n"
         ),
     };
-    if let Err(err) = state.mailer.send(email).await {
+    let from = crate::mail_sender::sending_address(
+        &state.control,
+        tenant.record.context.tenant_id.as_uuid(),
+    )
+    .await;
+    if let Err(err) = state.mailer.send_as(email, from.as_deref()).await {
         tracing::warn!(error = %err, purpose, "sending an applicant code failed");
     }
 }
