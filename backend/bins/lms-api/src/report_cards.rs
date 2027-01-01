@@ -43,8 +43,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use mlms_core::new_id;
 use mlms_http_common::{ApiError, ProblemDetails};
 use printpdf::{
-    BuiltinFont, Color, Mm, Op, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Point, Pt,
-    RawImage, Rgb, TextItem, TextMatrix, XObjectId, XObjectTransform,
+    BuiltinFont, Color, LinePoint, Mm, Op, PaintMode, PdfDocument, PdfFontHandle, PdfPage,
+    PdfSaveOptions, Point, Polygon, PolygonRing, Pt, Rgb, TextItem, TextMatrix, WindingOrder,
 };
 use qrcode::QrCode;
 use serde::Serialize;
@@ -158,21 +158,155 @@ fn format_points(value: f64) -> String {
     }
 }
 
+/// Renders `data` as vector filled-rectangle `printpdf` operations inside a
+/// square of `size_mm` x `size_mm` whose bottom-left corner is `(x_mm, y_mm)`,
+/// including a 2-module quiet zone on each side.
+pub(crate) fn qr_code_ops(
+    data: &str,
+    x_mm: f32,
+    y_mm: f32,
+    size_mm: f32,
+) -> Result<Vec<Op>, ApiError> {
+    let code = QrCode::new(data.as_bytes())
+        .map_err(|err| pdf_error("building the verification QR code", err))?;
+    let width = code.width();
+    let quiet = 2usize;
+    let total_modules = (width + quiet * 2) as f32;
+    let module_mm = size_mm / total_modules;
+
+    let mut rings = Vec::new();
+    for row in 0..width {
+        for col in 0..width {
+            if code[(col, row)] == qrcode::Color::Dark {
+                let x0 = x_mm + (col + quiet) as f32 * module_mm;
+                let x1 = x0 + module_mm;
+                let y1 = y_mm + size_mm - (row + quiet) as f32 * module_mm;
+                let y0 = y1 - module_mm;
+                rings.push(PolygonRing {
+                    points: vec![
+                        LinePoint {
+                            p: Point::new(Mm(x0), Mm(y0)),
+                            bezier: false,
+                        },
+                        LinePoint {
+                            p: Point::new(Mm(x1), Mm(y0)),
+                            bezier: false,
+                        },
+                        LinePoint {
+                            p: Point::new(Mm(x1), Mm(y1)),
+                            bezier: false,
+                        },
+                        LinePoint {
+                            p: Point::new(Mm(x0), Mm(y1)),
+                            bezier: false,
+                        },
+                    ],
+                });
+            }
+        }
+    }
+
+    Ok(vec![
+        Op::SetFillColor {
+            col: Color::Rgb(Rgb {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                icc_profile: None,
+            }),
+        },
+        Op::DrawPolygon {
+            polygon: Polygon {
+                rings,
+                mode: PaintMode::Fill,
+                winding_order: WindingOrder::NonZero,
+            },
+        },
+    ])
+}
+
+/// Encodes `data` as an 8-bit grayscale PNG without depending on the `image`
+/// crate (used by `checkin.rs` to serve QR check-in codes to browsers).
 pub(crate) fn qr_code_png(data: &str) -> Result<Vec<u8>, ApiError> {
     let code = QrCode::new(data.as_bytes())
         .map_err(|err| pdf_error("building the verification QR code", err))?;
-    let image = code
-        .render::<image::Luma<u8>>()
-        .min_dimensions(240, 240)
-        .build();
-    let mut bytes = Vec::new();
-    image::DynamicImage::ImageLuma8(image)
-        .write_to(
-            &mut std::io::Cursor::new(&mut bytes),
-            image::ImageFormat::Png,
-        )
-        .map_err(|err| pdf_error("encoding the verification QR code", err))?;
-    Ok(bytes)
+    let modules = code.width();
+    let quiet = 4usize;
+    let total_modules = modules + quiet * 2;
+    let scale = (240usize / total_modules).max(4);
+    let dim = (total_modules * scale) as u32;
+
+    let mut raw = Vec::with_capacity((dim as usize) * (dim as usize + 1));
+    for py in 0..dim as usize {
+        raw.push(0u8); // PNG filter type: None
+        let my = py / scale;
+        for px in 0..dim as usize {
+            let mx = px / scale;
+            let dark = my >= quiet
+                && my < quiet + modules
+                && mx >= quiet
+                && mx < quiet + modules
+                && code[(mx - quiet, my - quiet)] == qrcode::Color::Dark;
+            raw.push(if dark { 0x00 } else { 0xff });
+        }
+    }
+
+    Ok(encode_grayscale_png(dim, dim, &raw))
+}
+
+fn encode_grayscale_png(width: u32, height: u32, scanlines: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 0; // color type: grayscale
+    write_png_chunk(&mut out, *b"IHDR", &ihdr);
+
+    // Uncompressed zlib stream (RFC 1950 + stored DEFLATE blocks + Adler-32).
+    let mut zlib = Vec::with_capacity(scanlines.len() + 64);
+    zlib.extend_from_slice(&[0x78, 0x01]);
+    let mut offset = 0usize;
+    while offset < scanlines.len() {
+        let end = (offset + 65_535).min(scanlines.len());
+        let is_final = end == scanlines.len();
+        let len = (end - offset) as u16;
+        zlib.push(u8::from(is_final));
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(&scanlines[offset..end]);
+        offset = end;
+    }
+    let (mut s1, mut s2) = (1u32, 0u32);
+    for &b in scanlines {
+        s1 = (s1 + u32::from(b)) % 65_521;
+        s2 = (s2 + s1) % 65_521;
+    }
+    zlib.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
+    write_png_chunk(&mut out, *b"IDAT", &zlib);
+
+    write_png_chunk(&mut out, *b"IEND", &[]);
+    out
+}
+
+fn write_png_chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(&kind);
+    out.extend_from_slice(data);
+    let mut crc = 0xffff_ffffu32;
+    for &byte in kind.iter().chain(data.iter()) {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if (crc & 1) != 0 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    out.extend_from_slice(&(!crc).to_be_bytes());
 }
 
 /// The verification block printed at the bottom of every document.
@@ -336,23 +470,15 @@ impl<'a> PageBuilder<'a> {
         self.y -= mm;
     }
 
-    /// Places a square image already added via `doc.add_image`, `size_mm`
-    /// on a side, at `x_mm` from the left, just below the current cursor.
-    fn image(&mut self, id: &XObjectId, longest_side_px: f32, size_mm: f32, x_mm: f32) {
+    /// Draws a vector QR code of `size_mm` x `size_mm` at `x_mm` from the left,
+    /// just below the current cursor.
+    fn qr_code(&mut self, data: &str, size_mm: f32, x_mm: f32) -> Result<(), ApiError> {
         self.break_page_if_needed(size_mm);
         self.end_text();
-        let dpi = longest_side_px / (size_mm / 25.4);
         let y_mm = self.y - size_mm;
-        self.ops.push(Op::UseXobject {
-            id: id.clone(),
-            transform: XObjectTransform {
-                translate_x: Some(Pt::from(Mm(x_mm))),
-                translate_y: Some(Pt::from(Mm(y_mm))),
-                dpi: Some(dpi),
-                ..Default::default()
-            },
-        });
+        self.ops.extend(qr_code_ops(data, x_mm, y_mm, size_mm)?);
         self.y -= size_mm;
+        Ok(())
     }
 
     fn finish(mut self) -> Vec<PdfPage> {
@@ -499,12 +625,7 @@ fn render_pdf(
     }
 
     page.gap(10.0);
-    let qr_png = qr_code_png(stamp.url)?;
-    let image = RawImage::decode_from_bytes(&qr_png, &mut Vec::new())
-        .map_err(|err| pdf_error("decoding the verification QR code", err))?;
-    let longest_side_px = image.width.max(image.height) as f32;
-    let image_id = doc.add_image(&image);
-    page.image(&image_id, longest_side_px, 25.0, MARGIN_MM);
+    page.qr_code(stamp.url, 25.0, MARGIN_MM)?;
     page.gap(2.0);
     page.label_line(
         MARGIN_MM,
@@ -1007,11 +1128,14 @@ mod tests {
         .expect("renders");
 
         assert!(bytes.starts_with(b"%PDF"), "output must be a PDF");
-        let contains = |needle: &[u8]| bytes.windows(needle.len()).any(|window| window == needle);
+        let ops = qr_code_ops("https://hps.modernlms.app/v1/verify/abc123", 20.0, 20.0, 25.0)
+            .expect("qr_code_ops");
         assert!(
-            contains(b"/Subtype/Image") || contains(b"/Subtype /Image"),
-            "the QR code must be embedded as an image"
+            ops.iter().any(|op| matches!(op, Op::DrawPolygon { polygon } if !polygon.rings.is_empty())),
+            "the QR code must be drawn with vector polygon ops"
         );
+        let png = qr_code_png("https://hps.modernlms.app/v1/verify/abc123").expect("qr_code_png");
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "checkin QR must be valid PNG");
     }
 
     #[test]
