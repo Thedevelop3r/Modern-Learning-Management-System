@@ -28,11 +28,11 @@ export type ApiRequestInit = {
  * for already-authenticated reads where the backend allows the
  * frontend's origin, directly from client components.
  */
-export async function apiRequest<T>(
+export async function apiRequestWithHeaders<T>(
   origin: string,
   path: string,
   init: ApiRequestInit = {},
-): Promise<T> {
+): Promise<{ data: T; headers: Headers }> {
   const url = new URL(path, origin);
   if (init.searchParams) {
     for (const [key, value] of Object.entries(init.searchParams)) {
@@ -51,7 +51,7 @@ export async function apiRequest<T>(
     cache: "no-store",
   });
 
-  if (response.status === 204) return undefined as T;
+  if (response.status === 204) return { data: undefined as T, headers: response.headers };
 
   const text = await response.text();
   const data = text ? JSON.parse(text) : undefined;
@@ -65,7 +65,16 @@ export async function apiRequest<T>(
     );
   }
 
-  return data as T;
+  return { data: data as T, headers: response.headers };
+}
+
+export async function apiRequest<T>(
+  origin: string,
+  path: string,
+  init: ApiRequestInit = {},
+): Promise<T> {
+  const { data } = await apiRequestWithHeaders<T>(origin, path, init);
+  return data;
 }
 
 /**
