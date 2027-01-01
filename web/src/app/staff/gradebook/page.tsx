@@ -338,6 +338,9 @@ function GradingDialog({
                             onChange={(e) =>
                               setScores((s) => ({ ...s, [submission.id]: e.target.value }))
                             }
+                            slotProps={{
+                              htmlInput: { "aria-label": `Score for ${submission.display_name}` },
+                            }}
                             sx={{ width: 90 }}
                           />
                         </TableCell>

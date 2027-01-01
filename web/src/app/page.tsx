@@ -113,7 +113,7 @@ function LandingPageContent() {
             >
               <Typography sx={{ fontWeight: 800, fontSize: 16, color: "#fff" }}>M</Typography>
             </Box>
-            <Typography variant="h6" sx={{ fontWeight: 700 }}>
+            <Typography component="span" variant="h6" sx={{ fontWeight: 700 }}>
               Modern LMS
             </Typography>
           </Stack>
@@ -126,6 +126,7 @@ function LandingPageContent() {
         </Stack>
 
         <Stack
+          component="main"
           direction={{ xs: "column", md: "row" }}
           spacing={{ xs: 6, md: 4 }}
           alignItems={{ xs: "stretch", md: "center" }}
@@ -147,6 +148,7 @@ function LandingPageContent() {
 
             <FadeUp delay={0.08}>
               <Typography
+                component="h1"
                 variant="h2"
                 sx={{
                   fontSize: { xs: 40, md: 56 },
