@@ -1,8 +1,35 @@
-import { apiRequest } from "./http";
+import { apiRequest, apiRequestWithHeaders } from "./http";
 import type { AppNotification, NotificationPreference, SetPreferenceBody } from "./types";
+
+export type NotificationPage = {
+  items: AppNotification[];
+  nextCursor: string | null;
+};
 
 export function listNotifications(origin: string, accessToken: string): Promise<AppNotification[]> {
   return apiRequest<AppNotification[]>(origin, "/v1/me/notifications", { accessToken });
+}
+
+export async function listNotificationsPage(
+  origin: string,
+  accessToken: string,
+  params: { limit?: number; before?: string } = {},
+): Promise<NotificationPage> {
+  const { data, headers } = await apiRequestWithHeaders<AppNotification[]>(
+    origin,
+    "/v1/me/notifications",
+    {
+      accessToken,
+      searchParams: {
+        limit: params.limit !== undefined ? String(params.limit) : undefined,
+        before: params.before,
+      },
+    },
+  );
+  return {
+    items: data,
+    nextCursor: headers.get("x-next-cursor"),
+  };
 }
 
 export function markNotificationRead(
