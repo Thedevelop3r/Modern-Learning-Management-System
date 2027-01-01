@@ -1060,7 +1060,12 @@ mod tests {
             gpa: 3.42,
             credit_hours: 15.0,
         }];
-        for locale in [DocumentLocale::Ar, DocumentLocale::Ur] {
+        for locale in [
+            DocumentLocale::Ar,
+            DocumentLocale::Ur,
+            DocumentLocale::Fa,
+            DocumentLocale::Ps,
+        ] {
             let title = pdf_labels::document_title_report_card(locale, "Fall 2026");
             let bytes = render_pdf(
                 "High Physics School",
