@@ -13,6 +13,7 @@ import Link from "next/link";
 import AuroraBackground from "@/components/ui/AuroraBackground";
 import GlassCard from "@/components/ui/GlassCard";
 import { usePlatformAuth } from "@/lib/auth/PlatformAuthContext";
+import { safeNextPath } from "@/lib/auth/safeNext";
 import { useToast } from "@/lib/toast/ToastContext";
 
 export default function PlatformLoginPage() {
@@ -45,7 +46,7 @@ function PlatformLoginPageContent() {
     showToast(`Welcome back, ${result.me.display_name}.`, "success");
     // Drop anything the router cached while signed out before navigating.
     router.refresh();
-    router.push(searchParams.get("next") ?? "/provisioner");
+    router.push(safeNextPath(searchParams.get("next"), "/provisioner"));
   }
 
   return (
