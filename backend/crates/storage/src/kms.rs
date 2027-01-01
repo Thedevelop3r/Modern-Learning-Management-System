@@ -21,11 +21,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::anyhow;
-use aws_sdk_s3::error::DisplayErrorContext;
-use aws_sdk_s3::types::{
-    ServerSideEncryption, ServerSideEncryptionByDefault, ServerSideEncryptionConfiguration,
-    ServerSideEncryptionRule,
-};
 use hmac::{Hmac, KeyInit, Mac};
 use mlms_config::KmsSettings;
 use sha2::{Digest, Sha256};
@@ -278,38 +273,16 @@ pub async fn ensure_tenant_bucket_key(
     Ok(Some(key_id))
 }
 
-/// Sets `bucket`'s default encryption to SSE-KMS with `kms_key_id` -- a
-/// plain `aws-sdk-s3` call (already a dependency of this crate for
-/// `ensure_bucket` and friends), not [`KmsClient`]: `PutBucketEncryption`
-/// is an S3 bucket-configuration API, not a KMS one.
+/// Sets `bucket`'s default encryption to SSE-KMS with `kms_key_id` using
+/// `S3Client`'s `PutBucketEncryption` call.
 async fn apply_bucket_encryption(
     s3: &S3Client,
     bucket: &str,
     kms_key_id: &str,
 ) -> anyhow::Result<()> {
-    let default_encryption = ServerSideEncryptionByDefault::builder()
-        .sse_algorithm(ServerSideEncryption::AwsKms)
-        .kms_master_key_id(kms_key_id)
-        .build()
-        .map_err(|err| anyhow!("building SSE-KMS default encryption: {err}"))?;
-    let rule = ServerSideEncryptionRule::builder()
-        .apply_server_side_encryption_by_default(default_encryption)
-        .build();
-    let configuration = ServerSideEncryptionConfiguration::builder()
-        .rules(rule)
-        .build()
-        .map_err(|err| anyhow!("building bucket encryption configuration: {err}"))?;
-    s3.put_bucket_encryption()
-        .bucket(bucket)
-        .server_side_encryption_configuration(configuration)
-        .send()
+    s3.put_bucket_encryption_kms(bucket, kms_key_id)
         .await
-        .map_err(|err| {
-            anyhow!(
-                "setting default encryption for {bucket}: {}",
-                DisplayErrorContext(&err)
-            )
-        })?;
+        .map_err(|err| anyhow!("setting default encryption for {bucket}: {err}"))?;
     Ok(())
 }
 
@@ -444,15 +417,7 @@ mod tests {
     /// An `S3Client` that is never actually called in the test above --
     /// constructing one needs no network access, only a config.
     fn dangling_s3_client() -> S3Client {
-        use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
-        let credentials = Credentials::new("test", "test", None, None, "test");
-        S3Client::from_conf(
-            aws_sdk_s3::Config::builder()
-                .behavior_version(BehaviorVersion::latest())
-                .region(Region::new("us-east-1"))
-                .credentials_provider(credentials)
-                .build(),
-        )
+        S3Client::new(None, "us-east-1".into(), "test".into(), "test".into())
     }
 
     /// Polls a future exactly once with a no-op waker, returning its
