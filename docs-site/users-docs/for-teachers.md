@@ -5,6 +5,8 @@ title: For teachers
 
 # For teachers
 
+New to Modern LMS? Start with the step-by-step walkthrough in [A teacher's first week](./teachers-first-week).
+
 ## Course content
 
 For each section you teach, add **modules** and **lessons** inside them — documents, slides, or video. Uploading a video automatically kicks off processing into a streamable format; students can't watch it until that finishes, so give it a few minutes before a class if you've just uploaded something new. You can mark a lesson unpublished or set an availability date to release content on a schedule, and chain lessons with a prerequisite so a student must finish one before the next unlocks.
