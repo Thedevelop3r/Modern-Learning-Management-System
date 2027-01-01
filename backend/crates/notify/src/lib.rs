@@ -36,8 +36,10 @@ pub mod kinds {
     pub const MESSAGE: &str = "message";
     /// A meeting the recipient is invited to starts soon.
     pub const MEETING_REMINDER: &str = "meeting_reminder";
+    /// An unpaid fee invoice is due soon or overdue.
+    pub const FEE_REMINDER: &str = "fee_reminder";
 
-    pub const ALL: [&str; 7] = [
+    pub const ALL: [&str; 8] = [
         ANNOUNCEMENT,
         ABSENCE_ALERT,
         LEAVE_DECISION,
@@ -45,6 +47,7 @@ pub mod kinds {
         CLASS_REMINDER,
         MESSAGE,
         MEETING_REMINDER,
+        FEE_REMINDER,
     ];
 
     pub fn is_known(kind: &str) -> bool {

@@ -49,6 +49,7 @@ const VIDEO_UPLOAD_RETRY_SECS: f64 = 30.0;
 const ASSIGNMENT_DUE_REMINDER: &str = "assignment_due_reminder";
 const CLASS_REMINDER: &str = "class_reminder";
 const MEETING_REMINDER: &str = "meeting_reminder";
+const FEE_REMINDER: &str = "fee_reminder";
 /// Must match `lms_api::content::VIDEO_TRANSCODE` -- `lms-api` enqueues
 /// this kind itself, the one job kind in this file nothing here
 /// schedules.
@@ -185,6 +186,9 @@ impl Worker {
             if let Err(err) = self.schedule_meeting_reminders(&pool).await {
                 tracing::error!(%tenant_id, "scheduling meeting reminders failed: {err:#}");
             }
+            if let Err(err) = self.schedule_fee_reminders(&pool, &timezone).await {
+                tracing::error!(%tenant_id, "scheduling fee reminders failed: {err:#}");
+            }
             match mlms_jobs::claim_next(&pool, ASSIGNMENT_DUE_REMINDER).await {
                 Ok(Some(job)) => {
                     processed_any = true;
@@ -207,6 +211,15 @@ impl Worker {
                 Ok(Some(job)) => {
                     processed_any = true;
                     let result = self.process_meeting_reminder(&pool, &job).await;
+                    self.finish_job(&pool, tenant_id, &job, result).await;
+                }
+                Ok(None) => {}
+                Err(err) => tracing::error!(%tenant_id, "claiming job failed: {err:#}"),
+            }
+            match mlms_jobs::claim_next(&pool, FEE_REMINDER).await {
+                Ok(Some(job)) => {
+                    processed_any = true;
+                    let result = self.process_fee_reminder(&pool, &job).await;
                     self.finish_job(&pool, tenant_id, &job, result).await;
                 }
                 Ok(None) => {}
@@ -628,6 +641,196 @@ impl Worker {
                 mlms_notify::Notification {
                     user_id: participant.user_id,
                     kind: mlms_notify::kinds::MEETING_REMINDER,
+                    title: &subject,
+                    body: &body,
+                },
+            )
+            .await;
+        }
+        Ok(())
+    }
+
+    /// Scans unpaid (`status = 'pending'`) invoices against the organisation's
+    /// `fee_reminder_settings` in the organisation's local timezone and enqueues
+    /// at most one reminder job per invoice per local calendar day.
+    async fn schedule_fee_reminders(&self, pool: &PgPool, timezone: &str) -> anyhow::Result<()> {
+        #[derive(sqlx::FromRow)]
+        struct SettingsRow {
+            enabled: bool,
+            days_before_due: Vec<i32>,
+            remind_overdue_every_days: i32,
+        }
+        let settings: Option<SettingsRow> = sqlx::query_as(
+            "SELECT enabled, days_before_due, remind_overdue_every_days \
+             FROM fee_reminder_settings WHERE singleton",
+        )
+        .fetch_optional(pool)
+        .await?;
+        let Some(settings) = settings.filter(|s| s.enabled) else {
+            return Ok(());
+        };
+
+        #[derive(sqlx::FromRow)]
+        struct DueInvoiceRow {
+            id: Uuid,
+            today: String,
+            overdue_days: i32,
+        }
+        let due: Vec<DueInvoiceRow> = sqlx::query_as(
+            "WITH local_day AS (SELECT (now() AT TIME ZONE $1)::date AS today) \
+             SELECT i.id, ld.today::text AS today, (ld.today - i.due_on)::int AS overdue_days \
+             FROM invoices i CROSS JOIN local_day ld \
+             WHERE i.status = 'pending' \
+               AND ( \
+                   (i.due_on - ld.today)::int = ANY($2) \
+                   OR (i.due_on < ld.today AND ((ld.today - i.due_on)::int % $3) = 0) \
+               )",
+        )
+        .bind(timezone)
+        .bind(&settings.days_before_due)
+        .bind(settings.remind_overdue_every_days)
+        .fetch_all(pool)
+        .await?;
+
+        for invoice in due {
+            let dedup_key = format!("{}:{}", invoice.id, invoice.today);
+            mlms_jobs::enqueue(
+                pool,
+                FEE_REMINDER,
+                json!({
+                    "invoice_id": invoice.id,
+                    "overdue_days": invoice.overdue_days,
+                }),
+                Some(&dedup_key),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn process_fee_reminder(
+        &self,
+        pool: &PgPool,
+        job: &mlms_jobs::Job,
+    ) -> anyhow::Result<()> {
+        #[derive(Deserialize)]
+        struct Payload {
+            invoice_id: Uuid,
+            overdue_days: i32,
+        }
+        let payload: Payload = serde_json::from_value(job.payload.clone())?;
+
+        #[derive(sqlx::FromRow)]
+        struct InvoiceRow {
+            student_user_id: Uuid,
+            student_name: String,
+            description: String,
+            amount: String,
+            due_on: String,
+            status: String,
+        }
+        let invoice: Option<InvoiceRow> = sqlx::query_as(
+            "SELECT i.student_user_id, u.display_name AS student_name, \
+             i.description, i.amount::text AS amount, \
+             to_char(i.due_on, 'YYYY-MM-DD') AS due_on, i.status \
+             FROM invoices i \
+             JOIN users u ON u.id = i.student_user_id \
+             WHERE i.id = $1",
+        )
+        .bind(payload.invoice_id)
+        .fetch_optional(pool)
+        .await?;
+        let Some(invoice) = invoice.filter(|row| row.status == "pending") else {
+            return Ok(());
+        };
+
+        #[derive(sqlx::FromRow)]
+        struct RecipientRow {
+            user_id: Uuid,
+            email: Option<String>,
+            display_name: String,
+        }
+        let recipients: Vec<RecipientRow> = sqlx::query_as(
+            "SELECT u.id AS user_id, u.email, u.display_name \
+             FROM users u \
+             WHERE u.status = 'active' \
+               AND ( \
+                   u.id = $1 \
+                   OR u.id IN ( \
+                       SELECT sg.guardian_user_id FROM student_guardians sg \
+                       WHERE sg.student_user_id = $1 \
+                   ) \
+               )",
+        )
+        .bind(invoice.student_user_id)
+        .fetch_all(pool)
+        .await?;
+
+        let (subject, body) = if payload.overdue_days > 0 {
+            (
+                format!("Overdue fee invoice: {}", invoice.description),
+                format!(
+                    "Fee invoice \"{}\" for {} (amount {}) was due on {} ({} day(s) overdue).",
+                    invoice.description,
+                    invoice.student_name,
+                    invoice.amount,
+                    invoice.due_on,
+                    payload.overdue_days
+                ),
+            )
+        } else if payload.overdue_days == 0 {
+            (
+                format!("Fee invoice due today: {}", invoice.description),
+                format!(
+                    "Fee invoice \"{}\" for {} (amount {}) is due today ({}).",
+                    invoice.description, invoice.student_name, invoice.amount, invoice.due_on
+                ),
+            )
+        } else {
+            let days_until = -payload.overdue_days;
+            (
+                format!("Upcoming fee invoice: {}", invoice.description),
+                format!(
+                    "Fee invoice \"{}\" for {} (amount {}) is due on {} (in {} day(s)).",
+                    invoice.description,
+                    invoice.student_name,
+                    invoice.amount,
+                    invoice.due_on,
+                    days_until
+                ),
+            )
+        };
+
+        for recipient in recipients {
+            if let Some(email) = recipient.email.as_deref()
+                && mlms_notify::email_enabled(
+                    pool,
+                    recipient.user_id,
+                    mlms_notify::kinds::FEE_REMINDER,
+                )
+                .await
+                && let Err(err) = self
+                    .mailer
+                    .send(mlms_mail::Email {
+                        to: email.to_owned(),
+                        subject: subject.clone(),
+                        text: body.clone(),
+                    })
+                    .await
+            {
+                tracing::warn!(
+                    user_id = %recipient.user_id,
+                    display_name = recipient.display_name,
+                    error = %err,
+                    "fee reminder email failed"
+                );
+            }
+            mlms_notify::notify(
+                pool,
+                &self.pusher,
+                mlms_notify::Notification {
+                    user_id: recipient.user_id,
+                    kind: mlms_notify::kinds::FEE_REMINDER,
                     title: &subject,
                     body: &body,
                 },

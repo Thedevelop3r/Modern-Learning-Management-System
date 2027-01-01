@@ -17,7 +17,7 @@ use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use mlms_core::new_id;
 use mlms_http_common::{ApiError, ProblemDetails};
-use mlms_rbac::keys;
+use mlms_rbac::{Resource, keys};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -43,6 +43,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(defaulters))
         .routes(routes!(my_invoices))
         .routes(routes!(guardian_student_invoices))
+        .routes(routes!(get_fee_reminder_settings, update_fee_reminder_settings))
 }
 
 fn normalise_category(value: &str) -> Result<String, ApiError> {
@@ -869,6 +870,104 @@ async fn guardian_student_invoices(
     .fetch_all(&mut *conn)
     .await?;
     Ok(Json(invoices))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+pub struct FeeReminderSettings {
+    pub enabled: bool,
+    /// Number of days before `due_on` to send upcoming-invoice reminders (e.g. `[7, 1]`).
+    pub days_before_due: Vec<i32>,
+    /// Interval in days between overdue reminders after `due_on` has passed (1–90).
+    pub remind_overdue_every_days: i32,
+}
+
+/// Returns the organisation's automatic fee reminder schedule.
+#[utoipa::path(
+    get,
+    path = "/v1/finance/reminder-settings",
+    tag = "finance",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Current fee reminder settings", body = FeeReminderSettings),
+        (status = 403, description = "Missing finance.manage", body = ProblemDetails)
+    )
+)]
+async fn get_fee_reminder_settings(access: Access) -> Result<Json<FeeReminderSettings>, ApiError> {
+    access.require(keys::FINANCE_MANAGE, &Resource::ORGANIZATION)?;
+    let settings: FeeReminderSettings = sqlx::query_as(
+        "SELECT enabled, days_before_due, remind_overdue_every_days \
+         FROM fee_reminder_settings WHERE singleton",
+    )
+    .fetch_one(access.db())
+    .await?;
+    Ok(Json(settings))
+}
+
+/// Updates the organisation's automatic fee reminder schedule.
+#[utoipa::path(
+    put,
+    path = "/v1/finance/reminder-settings",
+    tag = "finance",
+    security(("bearer" = [])),
+    request_body = FeeReminderSettings,
+    responses(
+        (status = 200, description = "Updated fee reminder settings", body = FeeReminderSettings),
+        (status = 403, description = "Missing finance.manage", body = ProblemDetails),
+        (status = 422, description = "Invalid reminder schedule", body = ProblemDetails)
+    )
+)]
+async fn update_fee_reminder_settings(
+    access: Access,
+    Json(mut body): Json<FeeReminderSettings>,
+) -> Result<Json<FeeReminderSettings>, ApiError> {
+    access.require(keys::FINANCE_MANAGE, &Resource::ORGANIZATION)?;
+    if !(1..=90).contains(&body.remind_overdue_every_days) {
+        return Err(ApiError::Unprocessable(
+            "remind_overdue_every_days must be between 1 and 90".into(),
+        ));
+    }
+    if body.days_before_due.len() > 10 {
+        return Err(ApiError::Unprocessable(
+            "At most 10 days_before_due values are allowed".into(),
+        ));
+    }
+    for &days in &body.days_before_due {
+        if !(0..=90).contains(&days) {
+            return Err(ApiError::Unprocessable(
+                "days_before_due values must be between 0 and 90".into(),
+            ));
+        }
+    }
+    body.days_before_due.sort_unstable();
+    body.days_before_due.dedup();
+
+    let mut tx = access.db().begin().await?;
+    let updated: FeeReminderSettings = sqlx::query_as(
+        "UPDATE fee_reminder_settings \
+         SET enabled = $1, days_before_due = $2, remind_overdue_every_days = $3, updated_at = now() \
+         WHERE singleton \
+         RETURNING enabled, days_before_due, remind_overdue_every_days",
+    )
+    .bind(body.enabled)
+    .bind(&body.days_before_due)
+    .bind(body.remind_overdue_every_days)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit::record(
+        &mut tx,
+        access.user_id(),
+        "fee_reminder_settings.updated",
+        "fee_reminder_settings",
+        "singleton",
+        json!({
+            "enabled": updated.enabled,
+            "days_before_due": updated.days_before_due,
+            "remind_overdue_every_days": updated.remind_overdue_every_days,
+        }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(updated))
 }
 
 #[cfg(test)]
