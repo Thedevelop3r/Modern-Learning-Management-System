@@ -77,6 +77,7 @@ pub mod throttle;
 pub mod timetable;
 pub mod two_factor;
 pub mod usage;
+pub mod webhooks;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -326,6 +327,7 @@ pub fn app(state: AppState, http: &HttpSettings) -> Router {
         .merge(custom_fields::routes())
         .merge(certificates::routes())
         .merge(avatars::routes())
+        .merge(webhooks::routes())
         .merge(usage::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),

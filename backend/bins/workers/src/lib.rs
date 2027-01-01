@@ -50,6 +50,7 @@ const ASSIGNMENT_DUE_REMINDER: &str = "assignment_due_reminder";
 const CLASS_REMINDER: &str = "class_reminder";
 const MEETING_REMINDER: &str = "meeting_reminder";
 const FEE_REMINDER: &str = "fee_reminder";
+const WEBHOOK_DELIVERY: &str = "webhook_delivery";
 /// Must match `lms_api::content::VIDEO_TRANSCODE` -- `lms-api` enqueues
 /// this kind itself, the one job kind in this file nothing here
 /// schedules.
@@ -68,6 +69,7 @@ pub struct Worker {
     registry: Arc<TenantRegistry>,
     mailer: mlms_mail::Mailer,
     pusher: mlms_push::Pusher,
+    http: reqwest::Client,
     reminder_lead: Duration,
     class_reminder_lead: Duration,
     meeting_reminder_lead: Duration,
@@ -100,11 +102,15 @@ impl Worker {
         } else {
             mailer
         };
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()?;
         Ok(Self {
             control,
             registry,
             mailer,
             pusher: mlms_push::Pusher::from_settings(&settings.push)?,
+            http,
             reminder_lead: Duration::from_secs(settings.jobs.assignment_reminder_lead_secs),
             class_reminder_lead: Duration::from_secs(settings.jobs.class_reminder_lead_secs),
             meeting_reminder_lead: Duration::from_secs(settings.jobs.meeting_reminder_lead_secs),
@@ -229,6 +235,15 @@ impl Worker {
                     let result = self
                         .process_fee_reminder(&pool, &job, from.as_deref())
                         .await;
+                    self.finish_job(&pool, tenant_id, &job, result).await;
+                }
+                Ok(None) => {}
+                Err(err) => tracing::error!(%tenant_id, "claiming job failed: {err:#}"),
+            }
+            match mlms_jobs::claim_next(&pool, WEBHOOK_DELIVERY).await {
+                Ok(Some(job)) => {
+                    processed_any = true;
+                    let result = self.process_webhook_delivery(&pool, &job).await;
                     self.finish_job(&pool, tenant_id, &job, result).await;
                 }
                 Ok(None) => {}
@@ -870,6 +885,107 @@ impl Worker {
         Ok(())
     }
 
+    async fn process_webhook_delivery(
+        &self,
+        pool: &PgPool,
+        job: &mlms_jobs::Job,
+    ) -> anyhow::Result<()> {
+        #[derive(Deserialize)]
+        struct Payload {
+            endpoint_id: Uuid,
+            event_type: String,
+            payload: serde_json::Value,
+        }
+        let payload: Payload = serde_json::from_value(job.payload.clone())?;
+
+        let endpoint: Option<(String, String, bool)> = sqlx::query_as(
+            "SELECT url, secret, active FROM webhook_endpoints WHERE id = $1",
+        )
+        .bind(payload.endpoint_id)
+        .fetch_optional(pool)
+        .await?;
+        let Some((url, secret, active)) = endpoint else {
+            return Ok(());
+        };
+        if !active {
+            return Ok(());
+        }
+
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let body = serde_json::to_vec(&json!({
+            "event": payload.event_type,
+            "timestamp": timestamp,
+            "data": payload.payload,
+        }))?;
+        let signature = sign_webhook_payload(&secret, timestamp, &body);
+
+        let response = self
+            .http
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("X-MLMS-Event", &payload.event_type)
+            .header("X-MLMS-Timestamp", timestamp.to_string())
+            .header("X-MLMS-Signature", format!("sha256={signature}"))
+            .body(body)
+            .send()
+            .await;
+
+        let delivery_id = mlms_core::new_id();
+        match response {
+            Ok(resp) => {
+                let status = resp.status();
+                let status_code = i32::from(status.as_u16());
+                let resp_text = resp.text().await.unwrap_or_default();
+                let truncated: String = resp_text.chars().take(1000).collect();
+                let succeeded = status.is_success();
+                sqlx::query(
+                    "INSERT INTO webhook_deliveries \
+                        (id, endpoint_id, event_type, payload, status_code, response_body, attempt, succeeded, error) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                )
+                .bind(delivery_id)
+                .bind(payload.endpoint_id)
+                .bind(&payload.event_type)
+                .bind(&payload.payload)
+                .bind(status_code)
+                .bind(&truncated)
+                .bind(job.attempts)
+                .bind(succeeded)
+                .bind(if succeeded {
+                    None
+                } else {
+                    Some(format!("HTTP {status_code}"))
+                })
+                .execute(pool)
+                .await?;
+                if !succeeded {
+                    anyhow::bail!("webhook endpoint returned HTTP {status_code}");
+                }
+                Ok(())
+            }
+            Err(err) => {
+                let err_msg = err.to_string();
+                sqlx::query(
+                    "INSERT INTO webhook_deliveries \
+                        (id, endpoint_id, event_type, payload, attempt, succeeded, error) \
+                     VALUES ($1, $2, $3, $4, $5, false, $6)",
+                )
+                .bind(delivery_id)
+                .bind(payload.endpoint_id)
+                .bind(&payload.event_type)
+                .bind(&payload.payload)
+                .bind(job.attempts)
+                .bind(&err_msg)
+                .execute(pool)
+                .await?;
+                Err(err.into())
+            }
+        }
+    }
+
     /// Rechecks every active/suspended tenant whose migration status
     /// hasn't been (re)checked within `migration_check_interval` (or has
     /// never been checked at all), so
@@ -1138,3 +1254,40 @@ enum TranscodeDisposition {
     Complete,
     Deferred,
 }
+
+/// Computes the hex-encoded HMAC-SHA256 signature of `"{timestamp}.{body}"`
+/// using `secret`.
+pub fn sign_webhook_payload(secret: &str, timestamp: i64, body: &[u8]) -> String {
+    use hmac::{Hmac, KeyInit, Mac};
+    use sha2::Sha256;
+
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()) else {
+        return String::new();
+    };
+    mac.update(timestamp.to_string().as_bytes());
+    mac.update(b".");
+    mac.update(body);
+    let tag = mac.finalize().into_bytes();
+    let mut out = String::with_capacity(tag.len() * 2);
+    for b in tag {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+#[cfg(test)]
+mod webhook_tests {
+    use super::*;
+
+    #[test]
+    fn webhook_hmac_signature_is_deterministic_hex() {
+        let sig1 = sign_webhook_payload("super-secret", 1_700_000_000, br#"{"event":"invoice.paid"}"#);
+        let sig2 = sign_webhook_payload("super-secret", 1_700_000_000, br#"{"event":"invoice.paid"}"#);
+        let sig_other = sign_webhook_payload("other-secret", 1_700_000_000, br#"{"event":"invoice.paid"}"#);
+        assert_eq!(sig1.len(), 64);
+        assert_eq!(sig1, sig2);
+        assert_ne!(sig1, sig_other);
+    }
+}
+
