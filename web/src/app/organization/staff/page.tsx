@@ -10,8 +10,10 @@ import DialogTitle from "@mui/material/DialogTitle";
 import DialogContent from "@mui/material/DialogContent";
 import DialogActions from "@mui/material/DialogActions";
 import TextField from "@mui/material/TextField";
+import MenuItem from "@mui/material/MenuItem";
 import IconButton from "@mui/material/IconButton";
 import AddOutlinedIcon from "@mui/icons-material/AddOutlined";
+import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
 import TuneOutlinedIcon from "@mui/icons-material/TuneOutlined";
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
@@ -20,8 +22,9 @@ import CustomFieldsDialog from "@/components/people/CustomFieldsDialog";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
-import { createStaff, listStaff } from "@/lib/api/staff";
+import { createStaff, exportStaffCsv, listStaff } from "@/lib/api/staff";
 import { ApiError } from "@/lib/api/http";
+import { triggerBlobDownload } from "@/lib/download";
 import type { StaffMember } from "@/lib/api/types";
 
 export default function OrganizationStaffPage() {
@@ -31,6 +34,8 @@ export default function OrganizationStaffPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState({ firstName: "", lastName: "", email: "", jobTitle: "" });
   const [customFieldsFor, setCustomFieldsFor] = useState<StaffMember | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string>("");
+  const [exporting, setExporting] = useState(false);
 
   const columns: DataTableColumn<StaffMember>[] = [
     { key: "staff_id", header: "Staff ID", render: (s) => s.staff_id },
@@ -51,10 +56,31 @@ export default function OrganizationStaffPage() {
   ];
 
   const staffQuery = useQuery({
-    queryKey: ["staff", accessToken],
-    queryFn: () => listStaff(clientApiOrigin(), accessToken as string),
+    queryKey: ["staff", accessToken, statusFilter],
+    queryFn: () =>
+      listStaff(clientApiOrigin(), accessToken as string, {
+        status: statusFilter || undefined,
+      }),
     enabled: !!accessToken,
   });
+
+  async function handleExportCsv() {
+    if (!accessToken) return;
+    setExporting(true);
+    try {
+      const blob = await exportStaffCsv(clientApiOrigin(), accessToken, {
+        status: statusFilter || undefined,
+      });
+      triggerBlobDownload(blob, "staff.csv");
+    } catch (error) {
+      showToast(
+        error instanceof ApiError ? error.message : "Could not export staff CSV.",
+        "error",
+      );
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const createMutation = useMutation({
     mutationFn: () =>
@@ -77,7 +103,7 @@ export default function OrganizationStaffPage() {
 
   return (
     <Stack spacing={3}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between">
+      <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2} flexWrap="wrap" useFlexGap>
         <Stack>
           <Typography variant="h5" sx={{ fontWeight: 700 }}>
             Staff directory
@@ -86,9 +112,31 @@ export default function OrganizationStaffPage() {
             Everyone with a staff account at this organization.
           </Typography>
         </Stack>
-        <Button variant="contained" startIcon={<AddOutlinedIcon />} onClick={() => setDialogOpen(true)}>
-          Add staff
-        </Button>
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          <TextField
+            select
+            size="small"
+            label="Status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            sx={{ minWidth: 140 }}
+          >
+            <MenuItem value="">All statuses</MenuItem>
+            <MenuItem value="active">Active</MenuItem>
+            <MenuItem value="suspended">Suspended</MenuItem>
+          </TextField>
+          <Button
+            variant="outlined"
+            startIcon={<DownloadOutlinedIcon />}
+            disabled={exporting || !accessToken}
+            onClick={handleExportCsv}
+          >
+            {exporting ? "Exporting…" : "Export CSV"}
+          </Button>
+          <Button variant="contained" startIcon={<AddOutlinedIcon />} onClick={() => setDialogOpen(true)}>
+            Add staff
+          </Button>
+        </Stack>
       </Stack>
 
       <GlassCard sx={{ p: { xs: 2, md: 3 } }}>

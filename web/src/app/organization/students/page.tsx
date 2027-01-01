@@ -25,7 +25,7 @@ import CertificatesDialog from "@/components/people/CertificatesDialog";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
-import { admitStudent, listStudentsPage } from "@/lib/api/students";
+import { admitStudent, exportStudentsCsv, listStudentsPage } from "@/lib/api/students";
 import { listAcademicYears } from "@/lib/api/academicYears";
 import { studentReportCard, studentTranscript } from "@/lib/api/reportCards";
 import { ApiError } from "@/lib/api/http";
@@ -157,15 +157,37 @@ export default function OrganizationStudentsPage() {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
 
+  const [statusFilter, setStatusFilter] = useState<string>("");
+  const [exporting, setExporting] = useState(false);
+
   const studentsQuery = useQuery({
-    queryKey: ["students", accessToken, page, pageSize],
+    queryKey: ["students", accessToken, page, pageSize, statusFilter],
     queryFn: () =>
       listStudentsPage(clientApiOrigin(), accessToken as string, {
+        status: statusFilter || undefined,
         limit: pageSize,
         offset: page * pageSize,
       }),
     enabled: !!accessToken,
   });
+
+  async function handleExportCsv() {
+    if (!accessToken) return;
+    setExporting(true);
+    try {
+      const blob = await exportStudentsCsv(clientApiOrigin(), accessToken, {
+        status: statusFilter || undefined,
+      });
+      triggerBlobDownload(blob, "students.csv");
+    } catch (error) {
+      showToast(
+        error instanceof ApiError ? error.message : "Could not export students CSV.",
+        "error",
+      );
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const admitMutation = useMutation({
     mutationFn: () =>
@@ -191,7 +213,7 @@ export default function OrganizationStudentsPage() {
 
   return (
     <Stack spacing={3}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between">
+      <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2} flexWrap="wrap" useFlexGap>
         <Stack>
           <Typography variant="h5" sx={{ fontWeight: 700 }}>
             Students
@@ -200,9 +222,35 @@ export default function OrganizationStudentsPage() {
             Everyone admitted at this organization.
           </Typography>
         </Stack>
-        <Button variant="contained" startIcon={<AddOutlinedIcon />} onClick={() => setDialogOpen(true)}>
-          Admit student
-        </Button>
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          <TextField
+            select
+            size="small"
+            label="Status"
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(0);
+            }}
+            sx={{ minWidth: 140 }}
+          >
+            <MenuItem value="">All statuses</MenuItem>
+            <MenuItem value="active">Active</MenuItem>
+            <MenuItem value="graduated">Graduated</MenuItem>
+            <MenuItem value="withdrawn">Withdrawn</MenuItem>
+          </TextField>
+          <Button
+            variant="outlined"
+            startIcon={<DownloadOutlinedIcon />}
+            disabled={exporting || !accessToken}
+            onClick={handleExportCsv}
+          >
+            {exporting ? "Exporting…" : "Export CSV"}
+          </Button>
+          <Button variant="contained" startIcon={<AddOutlinedIcon />} onClick={() => setDialogOpen(true)}>
+            Admit student
+          </Button>
+        </Stack>
       </Stack>
 
       <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
