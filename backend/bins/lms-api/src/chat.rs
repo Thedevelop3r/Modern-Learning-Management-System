@@ -30,6 +30,7 @@ use crate::authz::Access;
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_conversations, start_conversation))
+        .routes(routes!(search_messages))
         .routes(routes!(list_messages, send_message))
         .routes(routes!(mark_read))
         .routes(routes!(list_participants, add_participant))
@@ -342,6 +343,56 @@ macro_rules! message_select {
             $rest
         )
     };
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+struct SearchMessagesQuery {
+    /// Search query matched against message bodies.
+    q: String,
+    /// Optional conversation id to restrict search to a single thread.
+    conversation_id: Option<Uuid>,
+    /// Maximum results to return (default 50, max 100).
+    limit: Option<i64>,
+}
+
+/// Full-text search across messages in conversations the caller belongs to.
+#[utoipa::path(
+    get,
+    path = "/v1/me/messages/search",
+    tag = "chat",
+    security(("bearer" = [])),
+    params(SearchMessagesQuery),
+    responses(
+        (status = 200, description = "Matching messages, newest first", body = [Message])
+    )
+)]
+async fn search_messages(
+    access: Access,
+    Query(query): Query<SearchMessagesQuery>,
+) -> Result<Json<Vec<Message>>, ApiError> {
+    let q = query.q.trim();
+    if q.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+    let messages: Vec<Message> = sqlx::query_as(message_select!(
+        "JOIN conversation_participants cp \
+           ON cp.conversation_id = m.conversation_id AND cp.user_id = $1 \
+         WHERE ($2::uuid IS NULL OR m.conversation_id = $2) \
+           AND ( \
+               to_tsvector('simple', m.body) @@ plainto_tsquery('simple', $3) \
+               OR m.body ILIKE '%' || $3 || '%' \
+           ) \
+         ORDER BY m.created_at DESC \
+         LIMIT $4"
+    ))
+    .bind(access.user_id())
+    .bind(query.conversation_id)
+    .bind(q)
+    .bind(limit)
+    .fetch_all(access.db())
+    .await?;
+    Ok(Json(messages))
 }
 
 /// A conversation's messages, oldest first. The caller must be a

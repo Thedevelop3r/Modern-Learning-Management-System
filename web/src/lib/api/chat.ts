@@ -37,6 +37,21 @@ export function listMessages(
   });
 }
 
+export function searchMessages(
+  origin: string,
+  accessToken: string,
+  params: { q: string; conversation_id?: string; limit?: number },
+): Promise<ChatMessage[]> {
+  return apiRequest<ChatMessage[]>(origin, "/v1/me/messages/search", {
+    accessToken,
+    searchParams: {
+      q: params.q,
+      conversation_id: params.conversation_id,
+      limit: params.limit !== undefined ? String(params.limit) : undefined,
+    },
+  });
+}
+
 export function sendMessage(
   origin: string,
   accessToken: string,

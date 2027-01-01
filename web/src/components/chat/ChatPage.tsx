@@ -35,6 +35,7 @@ import {
   markConversationRead,
   removeChatParticipant,
   reportMessage,
+  searchMessages,
   sendMessage,
   startConversation,
 } from "@/lib/api/chat";
@@ -466,12 +467,24 @@ export default function ChatPage() {
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [composing, setComposing] = useState(false);
+  const [searchText, setSearchText] = useState("");
+  const trimmedSearch = searchText.trim();
 
   const conversationsQuery = useQuery({
     queryKey: ["conversations", accessToken],
     queryFn: () => listConversations(clientApiOrigin(), accessToken as string),
     enabled: !!accessToken,
     refetchInterval: 8000,
+  });
+
+  const searchQuery = useQuery({
+    queryKey: ["chat-search", accessToken, trimmedSearch],
+    queryFn: () =>
+      searchMessages(clientApiOrigin(), accessToken as string, {
+        q: trimmedSearch,
+        limit: 30,
+      }),
+    enabled: !!accessToken && trimmedSearch.length > 0,
   });
 
   const markReadMutation = useMutation({
@@ -508,7 +521,47 @@ export default function ChatPage() {
 
       <Stack direction="row" spacing={2} sx={{ flex: 1, minHeight: 420 }}>
         <GlassCard sx={{ width: 280, overflowY: "auto", p: 1 }}>
-          {conversationsQuery.isPending ? (
+          <Box sx={{ p: 1 }}>
+            <TextField
+              size="small"
+              fullWidth
+              placeholder="Search messages…"
+              aria-label="Search messages"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+            />
+          </Box>
+          {trimmedSearch ? (
+            searchQuery.isPending ? (
+              <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
+                Searching…
+              </Typography>
+            ) : searchQuery.error ? (
+              <Typography variant="body2" color="error" sx={{ p: 2 }}>
+                Could not search messages.
+              </Typography>
+            ) : (searchQuery.data ?? []).length === 0 ? (
+              <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
+                No matching messages.
+              </Typography>
+            ) : (
+              <List dense disablePadding>
+                {(searchQuery.data ?? []).map((match) => (
+                  <ListItemButton
+                    key={match.id}
+                    selected={match.conversation_id === selectedId}
+                    onClick={() => selectConversation(match.conversation_id)}
+                  >
+                    <ListItemText
+                      primary={match.sender_display_name}
+                      secondary={match.body}
+                      secondaryTypographyProps={{ noWrap: true }}
+                    />
+                  </ListItemButton>
+                ))}
+              </List>
+            )
+          ) : conversationsQuery.isPending ? (
             <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
               Loading…
             </Typography>
