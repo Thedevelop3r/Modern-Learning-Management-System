@@ -3,7 +3,8 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use mlms_core::new_id;
 use mlms_http_common::{ApiError, ProblemDetails};
 use mlms_rbac::{Resource, keys};
@@ -22,10 +23,12 @@ use crate::audit;
 use crate::authz::{self, Access};
 use crate::credentials::{self, Occasion, SendCredentialsQuery};
 use crate::sessions::{self, RevokeReason};
+use crate::students::csv_cell;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_staff, create_staff))
+        .routes(routes!(export_staff))
         .routes(routes!(get_staff, update_staff))
         .routes(routes!(set_status))
         .routes(routes!(reset_password))
@@ -135,6 +138,68 @@ async fn list_staff(
             .filter(|member| access.allows(keys::USER_VIEW, &member_resource(member)))
             .collect(),
     ))
+}
+
+/// Exports visible staff matching the query filters as CSV.
+#[utoipa::path(
+    get,
+    path = "/v1/staff/export",
+    tag = "people",
+    security(("bearer" = [])),
+    params(StaffQuery),
+    responses(
+        (status = 200, description = "CSV file of matching staff", body = String, content_type = "text/csv"),
+        (status = 403, description = "Missing user.view", body = ProblemDetails)
+    )
+)]
+async fn export_staff(
+    access: Access,
+    Query(query): Query<StaffQuery>,
+) -> Result<Response, ApiError> {
+    access.require_anywhere(keys::USER_VIEW)?;
+    let rows: Vec<StaffMember> = sqlx::query_as(staff_select!(
+        "WHERE ($1::uuid IS NULL OR s.campus_id = $1) \
+           AND ($2::uuid IS NULL OR s.department_id = $2) \
+           AND ($3::text IS NULL OR u.status = $3) \
+         ORDER BY s.staff_id"
+    ))
+    .bind(query.campus_id)
+    .bind(query.department_id)
+    .bind(query.status)
+    .fetch_all(access.db())
+    .await?;
+
+    let mut csv =
+        String::from("staff_id,first_name,last_name,username,email,job_title,status\r\n");
+    for member in rows
+        .into_iter()
+        .filter(|member| access.allows(keys::USER_VIEW, &member_resource(member)))
+    {
+        let fields = [
+            csv_cell(&member.staff_id),
+            csv_cell(&member.first_name),
+            csv_cell(&member.last_name),
+            csv_cell(member.username.as_deref().unwrap_or("")),
+            csv_cell(&member.email),
+            csv_cell(member.job_title.as_deref().unwrap_or("")),
+            csv_cell(&member.status),
+        ];
+        csv.push_str(&fields.join(","));
+        csv.push_str("\r\n");
+    }
+
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"staff.csv\"".to_owned(),
+            ),
+        ],
+        csv,
+    )
+        .into_response())
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

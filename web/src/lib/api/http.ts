@@ -86,8 +86,17 @@ export async function apiBlobRequest(
   origin: string,
   path: string,
   accessToken: string,
+  searchParams?: Record<string, string | undefined>,
 ): Promise<Blob> {
-  const response = await fetch(new URL(path, origin), {
+  const url = new URL(path, origin);
+  if (searchParams) {
+    for (const [key, value] of Object.entries(searchParams)) {
+      if (value !== undefined) {
+        url.searchParams.set(key, value);
+      }
+    }
+  }
+  const response = await fetch(url, {
     headers: { Authorization: `Bearer ${accessToken}` },
     cache: "no-store",
   });

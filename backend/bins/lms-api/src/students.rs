@@ -7,7 +7,8 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use mlms_core::new_id;
 use mlms_http_common::{ApiError, ProblemDetails};
 use mlms_rbac::{Resource, keys};
@@ -29,6 +30,7 @@ use crate::credentials::{self, Occasion, SendCredentialsQuery};
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_students, admit_student))
+        .routes(routes!(export_students))
         .routes(routes!(get_student, update_student))
         .routes(routes!(link_guardian))
         .routes(routes!(unlink_guardian))
@@ -619,6 +621,84 @@ async fn list_students(
     );
 
     Ok((headers, Json(visible)))
+}
+
+/// Formats a single RFC 4180 CSV field.
+pub(crate) fn csv_cell(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
+/// Exports visible students matching the query filters as CSV.
+#[utoipa::path(
+    get,
+    path = "/v1/students/export",
+    tag = "admissions",
+    security(("bearer" = [])),
+    params(StudentQuery),
+    responses(
+        (status = 200, description = "CSV file of matching students", body = String, content_type = "text/csv"),
+        (status = 403, description = "Missing user.view or student.admit", body = ProblemDetails)
+    )
+)]
+async fn export_students(
+    access: Access,
+    Query(query): Query<StudentQuery>,
+) -> Result<Response, ApiError> {
+    if !mlms_rbac::holds_anywhere(&access.grants, keys::USER_VIEW) {
+        access.require_anywhere(keys::STUDENT_ADMIT)?;
+    }
+    let students: Vec<Student> = sqlx::query_as(student_select!(
+        "WHERE ($1::uuid IS NULL OR st.campus_id = $1) \
+           AND ($2::uuid IS NULL OR st.department_id = $2) \
+           AND ($3::uuid IS NULL OR st.program_id = $3) \
+           AND ($4::text IS NULL OR st.status = $4) \
+         ORDER BY st.student_id"
+    ))
+    .bind(query.campus_id)
+    .bind(query.department_id)
+    .bind(query.program_id)
+    .bind(&query.status)
+    .fetch_all(access.db())
+    .await?;
+
+    let mut csv = String::from(
+        "student_id,first_name,last_name,username,email,date_of_birth,status,account_status,admitted_on\r\n",
+    );
+    for student in students
+        .into_iter()
+        .filter(|student| can_view(&access, &student_resource(student)))
+    {
+        let fields = [
+            csv_cell(&student.student_id),
+            csv_cell(&student.first_name),
+            csv_cell(&student.last_name),
+            csv_cell(student.username.as_deref().unwrap_or("")),
+            csv_cell(student.email.as_deref().unwrap_or("")),
+            csv_cell(student.date_of_birth.as_deref().unwrap_or("")),
+            csv_cell(&student.status),
+            csv_cell(&student.account_status),
+            csv_cell(&student.admitted_on),
+        ];
+        csv.push_str(&fields.join(","));
+        csv.push_str("\r\n");
+    }
+
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"students.csv\"".to_owned(),
+            ),
+        ],
+        csv,
+    )
+        .into_response())
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
