@@ -31,8 +31,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo build --release --locked --bin "${BIN}" \
     && cp "target/release/${BIN}" /service
 
+COPY infra/docker/healthcheck.rs /tmp/healthcheck.rs
+RUN rustc -O /tmp/healthcheck.rs -o /healthcheck
+
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=build /service /service
+COPY --from=build /healthcheck /healthcheck
 USER nonroot
 EXPOSE 8080
 ENTRYPOINT ["/service"]
