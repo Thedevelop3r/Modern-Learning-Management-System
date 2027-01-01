@@ -1,0 +1,75 @@
+{{- $fullname := include "modern-lms.fullname" . -}}
+{{- $labels := include "modern-lms.labels" . -}}
+{{- $bgServices := list
+  (dict "name" "provisioner" "cfg" .Values.services.provisioner)
+  (dict "name" "workers" "cfg" .Values.services.workers)
+-}}
+{{- range $svc := $bgServices }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-{{ $svc.name }}
+  labels:
+    {{- $labels | nindent 4 }}
+    app.kubernetes.io/component: {{ $svc.name }}
+spec:
+  replicas: {{ $svc.cfg.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/component: {{ $svc.name }}
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+        app.kubernetes.io/component: {{ $svc.name }}
+    spec:
+      {{- with $.Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ $svc.name }}
+          image: "{{ $.Values.images.repository }}-{{ $svc.name }}:{{ $.Values.images.tag }}"
+          imagePullPolicy: {{ $.Values.images.pullPolicy }}
+          env:
+            {{- include "modern-lms.commonEnv" $ | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ $.Values.existingSecret }}
+          resources:
+            {{- toYaml $svc.cfg.resources | nindent 12 }}
+{{- end }}
+{{- if .Values.migrator.enabled }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullname }}-migrator-{{ .Release.Revision }}
+  labels:
+    {{- $labels | nindent 4 }}
+    app.kubernetes.io/component: migrator
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+        app.kubernetes.io/component: migrator
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrator
+          image: "{{ .Values.images.repository }}-migrator:{{ .Values.images.tag }}"
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            {{- include "modern-lms.commonEnv" . | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecret }}
+{{- end }}

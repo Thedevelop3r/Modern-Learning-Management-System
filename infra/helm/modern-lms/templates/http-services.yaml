@@ -1,0 +1,93 @@
+{{- $fullname := include "modern-lms.fullname" . -}}
+{{- $labels := include "modern-lms.labels" . -}}
+{{- $httpServices := list
+  (dict "name" "lms-api" "image" "lms-api" "cfg" .Values.services.lmsApi "health" "/healthz")
+  (dict "name" "platform-api" "image" "platform-api" "cfg" .Values.services.platformApi "health" "/healthz")
+  (dict "name" "media-sfu" "image" "media-sfu" "cfg" .Values.services.mediaSfu "health" "/healthz")
+  (dict "name" "web" "image" "web" "cfg" .Values.services.web "health" "/")
+-}}
+{{- range $svc := $httpServices }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-{{ $svc.name }}
+  labels:
+    {{- $labels | nindent 4 }}
+    app.kubernetes.io/component: {{ $svc.name }}
+spec:
+  replicas: {{ $svc.cfg.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/component: {{ $svc.name }}
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+        app.kubernetes.io/component: {{ $svc.name }}
+    spec:
+      {{- with $.Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ $svc.name }}
+          image: "{{ $.Values.images.repository }}-{{ $svc.image }}:{{ $.Values.images.tag }}"
+          imagePullPolicy: {{ $.Values.images.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ $svc.cfg.port }}
+          {{- if ne $svc.name "web" }}
+          env:
+            {{- include "modern-lms.commonEnv" $ | nindent 12 }}
+            - name: MLMS_HTTP__PORT
+              value: {{ $svc.cfg.port | quote }}
+            {{- if eq $svc.name "media-sfu" }}
+            - name: MLMS_LIVE__SFU__ANNOUNCE_IP
+              value: {{ $.Values.external.sfuAnnounceIp | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ $.Values.existingSecret }}
+          {{- else }}
+          env:
+            - name: NEXT_PUBLIC_API_SCHEME
+              value: "https"
+            - name: NEXT_PUBLIC_API_HOST_TEMPLATE
+              value: "{tenant}.api.{{ $.Values.global.platformDomain }}"
+            - name: NEXT_PUBLIC_PLATFORM_API_ORIGIN
+              value: "https://platform.api.{{ $.Values.global.platformDomain }}"
+          {{- end }}
+          livenessProbe:
+            httpGet:
+              path: {{ $svc.health }}
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: {{ $svc.health }}
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml $svc.cfg.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-{{ $svc.name }}
+  labels:
+    {{- $labels | nindent 4 }}
+    app.kubernetes.io/component: {{ $svc.name }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/component: {{ $svc.name }}
+  ports:
+    - name: http
+      port: {{ $svc.cfg.port }}
+      targetPort: http
+{{- end }}
