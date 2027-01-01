@@ -1,9 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import CircularProgress from "@mui/material/CircularProgress";
+import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import IconButton from "@mui/material/IconButton";
@@ -28,6 +33,23 @@ const IdePanel = dynamic(() => import("@/components/live/IdePanel"), {
   ),
 });
 
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (target.isContentEditable) return true;
+  return !!target.closest(".monaco-editor");
+}
+
+const KEYBOARD_SHORTCUTS = [
+  { key: "M", action: "Mute or unmute microphone (hosts and speakers)" },
+  { key: "V", action: "Turn camera on or off (hosts and speakers)" },
+  { key: "S", action: "Start or stop screen sharing (hosts and speakers)" },
+  { key: "H", action: "Raise or lower hand (viewers)" },
+  { key: "?", action: "Show or hide this keyboard shortcuts dialog" },
+  { key: "Esc", action: "Close open side panel or dialog" },
+];
+
 export default function MeetingRoom({
   sessionId,
   sessionTitle,
@@ -41,8 +63,10 @@ export default function MeetingRoom({
 }) {
   const session = useSfuSession(joinInfo);
   const [activePanel, setActivePanel] = useState<SidePanel>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const isHost = session.myRole === "host";
   const canPublish = session.myRole === "host" || session.myRole === "speaker";
+  const handRaised = session.myParticipantId != null && session.raisedHands.has(session.myParticipantId);
 
   function togglePanel(panel: Exclude<SidePanel, null>) {
     setActivePanel((prev) => (prev === panel ? null : panel));
@@ -52,6 +76,50 @@ export default function MeetingRoom({
     session.leave();
     onLeave();
   }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isTypingTarget(event.target)) return;
+
+      if (event.key === "Escape") {
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+        } else if (activePanel) {
+          setActivePanel(null);
+        }
+        return;
+      }
+
+      if (event.key === "?") {
+        event.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      const lower = event.key.toLowerCase();
+      if (lower === "m" && canPublish) {
+        event.preventDefault();
+        session.toggleMic();
+      } else if (lower === "v" && canPublish) {
+        event.preventDefault();
+        session.toggleCam();
+      } else if (lower === "s" && canPublish) {
+        event.preventDefault();
+        if (session.screenSharing) {
+          session.stopScreenShare();
+        } else {
+          void session.startScreenShare();
+        }
+      } else if (lower === "h" && !canPublish) {
+        event.preventDefault();
+        session.raiseHand(!handRaised);
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canPublish, handRaised, activePanel, shortcutsOpen, session]);
 
   const pinnedScreen = session.screenSharing
     ? { label: "Your screen", stream: session.localScreenStream }
@@ -81,8 +149,15 @@ export default function MeetingRoom({
               : `${session.participants.length + 1} in the room`}
           </Typography>
         </Stack>
-        <Tooltip title="Leave">
-          <IconButton onClick={handleLeave} sx={{ color: "#fff" }}>
+        <Tooltip title="Leave meeting">
+          <IconButton
+            aria-label="Leave meeting"
+            onClick={handleLeave}
+            sx={{
+              color: "#fff",
+              "&:focus-visible": { outline: "2px solid #818CF8", outlineOffset: 2 },
+            }}
+          >
             <CloseOutlinedIcon />
           </IconButton>
         </Tooltip>
@@ -198,17 +273,60 @@ export default function MeetingRoom({
         micEnabled={session.micEnabled}
         camEnabled={session.camEnabled}
         screenSharing={session.screenSharing}
-        handRaised={session.myParticipantId != null && session.raisedHands.has(session.myParticipantId)}
+        handRaised={handRaised}
         activePanel={activePanel}
         onTogglePanel={togglePanel}
         onToggleMic={session.toggleMic}
         onToggleCam={session.toggleCam}
         onToggleScreenShare={() => (session.screenSharing ? session.stopScreenShare() : session.startScreenShare())}
-        onToggleHand={() =>
-          session.raiseHand(!(session.myParticipantId != null && session.raisedHands.has(session.myParticipantId)))
-        }
+        onToggleHand={() => session.raiseHand(!handRaised)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onLeave={handleLeave}
       />
+
+      <Dialog
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        aria-labelledby="meeting-shortcuts-title"
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle id="meeting-shortcuts-title">Keyboard shortcuts</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={1.25}>
+            {KEYBOARD_SHORTCUTS.map((item) => (
+              <Stack
+                key={item.key}
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
+                spacing={2}
+              >
+                <Typography variant="body2">{item.action}</Typography>
+                <Box
+                  component="kbd"
+                  sx={{
+                    px: 1,
+                    py: 0.25,
+                    borderRadius: 1,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    fontFamily: "monospace",
+                    fontSize: "0.75rem",
+                    fontWeight: 700,
+                    flexShrink: 0,
+                  }}
+                >
+                  {item.key}
+                </Box>
+              </Stack>
+            ))}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setShortcutsOpen(false)}>Close</Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   );
 }
