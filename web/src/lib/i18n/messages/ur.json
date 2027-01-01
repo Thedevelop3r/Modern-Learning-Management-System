@@ -1,0 +1,22 @@
+{
+  "common.loading": "لوڈ ہو رہا ہے…",
+  "common.retry": "دوبارہ کوشش کریں",
+  "common.close": "بند کریں",
+  "common.save": "محفوظ کریں",
+  "common.cancel": "منسوخ کریں",
+  "common.language": "زبان",
+  "shell.notifications": "اطلاعات",
+  "shell.switchToLight": "ہلکے تھیم پر جائیں",
+  "shell.switchToDark": "تاریک تھیم پر جائیں",
+  "shell.profilePhoto": "پروفائل تصویر",
+  "shell.workspace": "{persona} ورک اسپیس",
+  "shell.switchPersona": "کردار تبدیل کریں",
+  "students.overview.title": "طالب علم کا جائزہ",
+  "students.overview.subtitle": "آپ کے کورسز، آنے والی آخری تاریخیں اور فیس کا بیلنس۔",
+  "students.overview.enrolledCourses": "داخل شدہ کورسز",
+  "students.overview.upcomingDeadlines": "آنے والی آخری تاریخیں",
+  "students.overview.unpaidInvoices": "غیر ادا شدہ انوائسز",
+  "students.overview.recentAnnouncements": "حالیہ اعلانات",
+  "students.calendar.title": "کیلنڈر",
+  "students.calendar.subtitle": "کلاسز، اسائنمنٹس، کوئزز اور امتحانات — گزشتہ 30 دن سے آئندہ 180 دن تک۔"
+}

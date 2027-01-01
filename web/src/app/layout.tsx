@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import ThemeRegistry from "@/theme/ThemeRegistry";
+import { I18nProvider } from "@/lib/i18n";
 import QueryProvider from "@/lib/QueryProvider";
 import { AuthProvider } from "@/lib/auth/AuthContext";
 import { PlatformAuthProvider } from "@/lib/auth/PlatformAuthContext";
@@ -18,15 +19,17 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning>
       <body>
-        <ThemeRegistry>
-          <QueryProvider>
-            <ToastProvider>
-              <AuthProvider>
-                <PlatformAuthProvider>{children}</PlatformAuthProvider>
-              </AuthProvider>
-            </ToastProvider>
-          </QueryProvider>
-        </ThemeRegistry>
+        <I18nProvider>
+          <ThemeRegistry>
+            <QueryProvider>
+              <ToastProvider>
+                <AuthProvider>
+                  <PlatformAuthProvider>{children}</PlatformAuthProvider>
+                </AuthProvider>
+              </ToastProvider>
+            </QueryProvider>
+          </ThemeRegistry>
+        </I18nProvider>
       </body>
     </html>
   );
