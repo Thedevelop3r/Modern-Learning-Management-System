@@ -150,6 +150,13 @@ pub enum ClientMessage {
     RemoveParticipant {
         participant_id: ParticipantId,
     },
+    /// Reconnect within the server's grace window using the same room token.
+    Rejoin {
+        token: String,
+        participant_id: ParticipantId,
+    },
+    /// Application-level heartbeat reply to [`ServerMessage::Ping`].
+    Pong,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,6 +232,8 @@ pub enum ServerMessage {
     },
     /// Sent to a removed participant just before the session closes.
     RemovedByHost,
+    /// Application-level heartbeat; clients reply with [`ClientMessage::Pong`].
+    Ping,
 }
 
 #[cfg(test)]

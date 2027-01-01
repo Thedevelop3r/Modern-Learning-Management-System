@@ -20,6 +20,9 @@ const MAX_ROOM_NAME_LEN: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomClaims {
+    /// Unique token id used by `media-sfu` to prevent replay across joins.
+    #[serde(default = "Uuid::now_v7")]
+    pub jti: Uuid,
     /// User id within the tenant database.
     pub sub: Uuid,
     /// Tenant (organisation) id.
@@ -82,6 +85,7 @@ impl RoomTokenKeys {
 
     fn issue_at(&self, grant: RoomGrant, now: u64) -> Result<(String, RoomClaims), RoomTokenError> {
         let claims = RoomClaims {
+            jti: Uuid::now_v7(),
             sub: grant.user_id,
             tid: grant.tenant_id.as_uuid(),
             room: grant.room,

@@ -13,7 +13,7 @@ mod layer;
 pub mod media;
 pub mod metrics;
 mod net;
-mod selection;
+pub mod selection;
 pub mod shards;
 pub mod signalling;
 
