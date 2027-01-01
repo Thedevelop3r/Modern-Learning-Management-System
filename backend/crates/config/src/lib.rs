@@ -71,7 +71,6 @@ pub struct Settings {
     pub rate_limits: RateLimitSettings,
     pub domains: DomainSettings,
     pub platform_auth: PlatformAuthSettings,
-    pub nats: NatsSettings,
     pub redis: RedisSettings,
     pub transcode: TranscodeSettings,
     pub fake_mail: FakeMailSettings,
@@ -248,16 +247,6 @@ pub struct PlatformAuthSettings {
     /// exists yet for this address. Leave unset once the platform has staff.
     pub bootstrap_email: Option<String>,
     pub bootstrap_password: Option<String>,
-}
-
-/// Event bus (PLAN.md §4): best-effort notifications between services, such
-/// as an organisation's status changing so other processes' in-memory tenant
-/// caches don't have to wait out their TTL. Never load-bearing for
-/// correctness — every consumer still works, just less promptly, if NATS is
-/// unreachable.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NatsSettings {
-    pub url: String,
 }
 
 /// Outgoing email (PLAN.md §5).
@@ -609,9 +598,6 @@ impl Settings {
                 refresh_token_ttl_secs: 30 * 24 * 3600,
                 bootstrap_email: None,
                 bootstrap_password: None,
-            },
-            nats: NatsSettings {
-                url: "nats://localhost:4222".to_owned(),
             },
             redis: RedisSettings {
                 url: "redis://localhost:6379".to_owned(),

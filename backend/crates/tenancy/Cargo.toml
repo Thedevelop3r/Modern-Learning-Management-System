@@ -9,13 +9,14 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-async-nats.workspace = true
 futures-util.workspace = true
 mlms-config.workspace = true
 mlms-core.workspace = true
 mlms-db.workspace = true
 mlms-secrets.workspace = true
+redis.workspace = true
 sqlx.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 

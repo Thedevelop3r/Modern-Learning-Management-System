@@ -22,7 +22,7 @@ async fn main() -> anyhow::Result<()> {
         .context("bootstrapping the first platform staff account")?;
 
     let mut state = AppState::new(pool, &settings, mailer).context("configuring platform state")?;
-    state.events = match TenantEvents::connect(&settings.nats.url).await {
+    state.events = match TenantEvents::connect(&settings.redis.url).await {
         Ok(events) => Some(events),
         Err(err) => {
             tracing::warn!(

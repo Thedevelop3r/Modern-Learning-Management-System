@@ -33,12 +33,12 @@ use mlms_tenancy::TenantEvents;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use testcontainers_modules::nats::Nats;
 use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::testcontainers::core::wait::HttpWaitStrategy;
 use testcontainers_modules::testcontainers::core::{IntoContainerPort, Mount, WaitFor};
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use testcontainers_modules::testcontainers::{ContainerAsync, GenericImage, ImageExt};
+use testcontainers_modules::valkey::Valkey;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -59,9 +59,9 @@ pub struct TestEnv {
     pub outbox: mlms_mail::Outbox,
     /// TXT records seen by custom domain checks.
     pub dns: mlms_domains::FixedRecords,
-    /// A real local `nats-server` process, only under [`TestEnv::start_local`]
-    /// and only when the binary is installed — see [`start_local_nats`].
-    _local_nats: Option<ChildProcess>,
+    /// A real local `valkey-server` / `redis-server` process, only under
+    /// [`TestEnv::start_local`] and only when the binary is installed.
+    _local_redis: Option<ChildProcess>,
 }
 
 impl TestEnv {
@@ -107,7 +107,7 @@ impl TestEnv {
         settings.object_storage.endpoint = Some(format!("http://127.0.0.1:{}", infra.s3_port));
         settings.object_storage.access_key_id = "minioadmin".into();
         settings.object_storage.secret_access_key = "minioadmin".into();
-        settings.nats.url = format!("nats://127.0.0.1:{}", infra.nats_port);
+        settings.redis.url = format!("redis://127.0.0.1:{}", infra.redis_port);
         configure(&mut settings);
 
         let control = mlms_db::connect_lazy(&settings.control_database).expect("control pool");
@@ -122,9 +122,9 @@ impl TestEnv {
             platform_api::AppState::new(control.clone(), &settings, mailer.clone())
                 .expect("platform state");
         platform_state.events = Some(
-            TenantEvents::connect(&settings.nats.url)
+            TenantEvents::connect(&settings.redis.url)
                 .await
-                .expect("connect nats (platform)"),
+                .expect("connect redis (platform)"),
         );
         let platform = platform_api::app(platform_state, &settings.http);
         let (verifier, dns) = mlms_domains::Verifier::fixed();
@@ -133,9 +133,9 @@ impl TestEnv {
         // The in-memory outbox for everything else, but still routed into
         // fake inboxes, the way the real service is.
         state.mailer = lms_api::route_local_mail(mailer, state.fake_mail.as_ref(), &state.lms_mail);
-        let lms_events = TenantEvents::connect(&settings.nats.url)
+        let lms_events = TenantEvents::connect(&settings.redis.url)
             .await
-            .expect("connect nats (lms-api)");
+            .expect("connect redis (lms-api)");
         tokio::spawn(
             lms_events
                 .clone()
@@ -143,9 +143,9 @@ impl TestEnv {
         );
         state.events = Some(lms_events);
         let lms = lms_api::app(state.clone(), &settings.http);
-        let provisioner_events = TenantEvents::connect(&settings.nats.url)
+        let provisioner_events = TenantEvents::connect(&settings.redis.url)
             .await
-            .expect("connect nats (provisioner)");
+            .expect("connect redis (provisioner)");
         let provisioner = provisioner::Provisioner::from_settings(&settings)
             .expect("provisioner")
             .with_verifier(verifier)
@@ -160,7 +160,7 @@ impl TestEnv {
             provisioner,
             outbox,
             dns,
-            _local_nats: None,
+            _local_redis: None,
         }
     }
 
@@ -203,7 +203,7 @@ impl TestEnv {
         .expect("create control database");
 
         let bucket_port = start_fake_bucket_server().await;
-        let local_nats = start_local_nats().await;
+        let local_redis = start_local_redis().await;
 
         let mut settings = Settings::defaults(0);
         settings.platform_domain = PLATFORM_DOMAIN.into();
@@ -213,8 +213,8 @@ impl TestEnv {
         settings.tenant_databases.host = "127.0.0.1".into();
         settings.tenant_databases.port = 5432;
         settings.tenant_databases.admin_url = LOCAL_POSTGRES_ADMIN_URL.into();
-        if let Some((_, port)) = &local_nats {
-            settings.nats.url = format!("nats://127.0.0.1:{port}");
+        if let Some((_, port)) = &local_redis {
+            settings.redis.url = format!("redis://127.0.0.1:{port}");
         }
         configure(&mut settings);
 
@@ -235,24 +235,24 @@ impl TestEnv {
         let mut provisioner = provisioner::Provisioner::from_settings(&settings)
             .expect("provisioner")
             .with_verifier(verifier);
-        if local_nats.is_some() {
+        if local_redis.is_some() {
             platform_state.events = Some(
-                TenantEvents::connect(&settings.nats.url)
+                TenantEvents::connect(&settings.redis.url)
                     .await
-                    .expect("connect local nats (platform)"),
+                    .expect("connect local redis (platform)"),
             );
-            let lms_events = TenantEvents::connect(&settings.nats.url)
+            let lms_events = TenantEvents::connect(&settings.redis.url)
                 .await
-                .expect("connect local nats (lms-api)");
+                .expect("connect local redis (lms-api)");
             tokio::spawn(
                 lms_events
                     .clone()
                     .subscribe_status_changes(Arc::clone(&state.registry)),
             );
             state.events = Some(lms_events);
-            let provisioner_events = TenantEvents::connect(&settings.nats.url)
+            let provisioner_events = TenantEvents::connect(&settings.redis.url)
                 .await
-                .expect("connect local nats (provisioner)");
+                .expect("connect local redis (provisioner)");
             provisioner = provisioner.with_events(provisioner_events);
         }
         let platform = platform_api::app(platform_state, &settings.http);
@@ -267,7 +267,7 @@ impl TestEnv {
             provisioner,
             outbox,
             dns,
-            _local_nats: local_nats.map(|(child, _)| child),
+            _local_redis: local_redis.map(|(child, _)| child),
         }
     }
 
@@ -400,7 +400,7 @@ const CONTROL_TEMPLATE: &str = "mlms_control_template";
 struct SharedInfra {
     postgres_port: u16,
     s3_port: u16,
-    nats_port: u16,
+    redis_port: u16,
 }
 
 impl SharedInfra {
@@ -471,7 +471,7 @@ struct SharedContainers {
     _reaper: ContainerAsync<GenericImage>,
     _postgres: ContainerAsync<Postgres>,
     _rustfs: ContainerAsync<GenericImage>,
-    _nats: ContainerAsync<Nats>,
+    _valkey: ContainerAsync<Valkey>,
 }
 
 /// Starts testcontainers' own reaper, Ryuk, and registers this run's label
@@ -570,11 +570,11 @@ async fn start_containers() -> Result<Option<(SharedInfra, SharedContainers)>, S
         .start()
         .await
         .map_err(|err| format!("start rustfs: {err}"))?;
-    let nats = Nats::default()
+    let valkey = Valkey::default()
         .with_label(RUN_LABEL, &run_id)
         .start()
         .await
-        .map_err(|err| format!("start nats: {err}"))?;
+        .map_err(|err| format!("start valkey: {err}"))?;
     let infra = SharedInfra {
         postgres_port: postgres
             .get_host_port_ipv4(5432)
@@ -584,10 +584,10 @@ async fn start_containers() -> Result<Option<(SharedInfra, SharedContainers)>, S
             .get_host_port_ipv4(9000)
             .await
             .map_err(|err| format!("rustfs port: {err}"))?,
-        nats_port: nats
-            .get_host_port_ipv4(4222)
+        redis_port: valkey
+            .get_host_port_ipv4(6379)
             .await
-            .map_err(|err| format!("nats port: {err}"))?,
+            .map_err(|err| format!("valkey port: {err}"))?,
     };
 
     let admin = PgPoolOptions::new()
@@ -620,7 +620,7 @@ async fn start_containers() -> Result<Option<(SharedInfra, SharedContainers)>, S
             _reaper: reaper,
             _postgres: postgres,
             _rustfs: rustfs,
-            _nats: nats,
+            _valkey: valkey,
         },
     )))
 }
@@ -681,27 +681,23 @@ impl Drop for ChildProcess {
     }
 }
 
-/// Starts a real local `nats-server`, only for [`TestEnv::start_local`] and
-/// only when the binary is on `PATH` (for example after `apt-get install
-/// nats-server`). Without one, `events` stays `None` rather than this
-/// harness assuming infrastructure that isn't guaranteed present. No auth, no config file
-/// needed (unlike `pgbouncer_pooling.rs`'s own PgBouncer, which needs both
-/// to reach the local Postgres cluster) — a bare `nats-server -p <port>` is
-/// already exactly what `mlms_tenancy::events::TenantEvents` needs to
-/// connect to for real pub/sub.
-async fn start_local_nats() -> Option<(ChildProcess, u16)> {
-    if !std::process::Command::new("sh")
-        .args(["-c", "command -v nats-server"])
-        .stdout(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-    {
+/// Starts a real local `valkey-server` or `redis-server`, only for
+/// [`TestEnv::start_local`] and only when a binary is on `PATH`. Without one,
+/// `events` stays `None`.
+async fn start_local_redis() -> Option<(ChildProcess, u16)> {
+    let binary = ["valkey-server", "redis-server"].into_iter().find(|bin| {
+        std::process::Command::new("sh")
+            .args(["-c", &format!("command -v {bin}")])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    });
+    let Some(binary) = binary else {
         eprintln!(
-            "no local nats-server binary on PATH; `events` stays None \
-             (`apt-get install nats-server` would add one, but it isn't assumed present)"
+            "no local valkey-server or redis-server binary on PATH; `events` stays None"
         );
         return None;
-    }
+    };
 
     let port = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -709,13 +705,22 @@ async fn start_local_nats() -> Option<(ChildProcess, u16)> {
         .local_addr()
         .expect("local addr")
         .port();
-    let child = std::process::Command::new("nats-server")
-        .args(["-a", "127.0.0.1", "-p", &port.to_string()])
+    let child = std::process::Command::new(binary)
+        .args([
+            "--bind",
+            "127.0.0.1",
+            "--port",
+            &port.to_string(),
+            "--save",
+            "",
+            "--appendonly",
+            "no",
+        ])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .expect("spawn nats-server");
+        .expect("spawn local redis/valkey");
     let mut child = ChildProcess(child);
 
     for _ in 0..50 {

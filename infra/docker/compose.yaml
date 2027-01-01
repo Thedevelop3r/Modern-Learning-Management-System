@@ -66,7 +66,6 @@ x-backend-env: &backend-env
   MLMS_OBJECT_STORAGE__ACCESS_KEY_ID: ${RUSTFS_ACCESS_KEY:-mlms}
   MLMS_OBJECT_STORAGE__SECRET_ACCESS_KEY: ${RUSTFS_SECRET_KEY:-mlms-dev-secret}
   MLMS_MAIL__SMTP_URL: smtp://mailpit:1025
-  MLMS_NATS__URL: nats://nats:4222
   MLMS_REDIS__URL: redis://valkey:6379
   # Only lms-api's own live_ide.rs calls this; the other services below
   # just carry an env var they never read. Never exposed to a browser —
@@ -124,21 +123,6 @@ services:
       - valkey-data:/data
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  nats:
-    image: nats:2-alpine
-    restart: unless-stopped
-    command: ["--jetstream", "--store_dir", "/data", "--http_port", "8222"]
-    ports:
-      - "4222:4222"
-      - "8222:8222"
-    volumes:
-      - nats-data:/data
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -231,8 +215,6 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
-      nats:
-        condition: service_healthy
       # Without this, `up` starts platform-api concurrently
       # with migrator instead of after it, so it can hit the control
       # database before `migrator control` has created its schema.
@@ -276,8 +258,6 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
-      nats:
-        condition: service_healthy
       rustfs:
         condition: service_healthy
       # See platform-api's depends_on above: without this, lms-api can
@@ -312,7 +292,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      nats:
+      valkey:
         condition: service_healthy
       rustfs:
         condition: service_healthy
@@ -338,8 +318,6 @@ services:
       postgres:
         condition: service_healthy
       valkey:
-        condition: service_healthy
-      nats:
         condition: service_healthy
       rustfs:
         condition: service_healthy
@@ -475,6 +453,5 @@ services:
 volumes:
   postgres-data:
   valkey-data:
-  nats-data:
   rustfs-data:
   piston-packages:

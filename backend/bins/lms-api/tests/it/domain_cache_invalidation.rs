@@ -19,9 +19,9 @@ use std::sync::Arc;
 /// standing in for another replica behind the load balancer.
 async fn replica(env: &TestEnv) -> Router {
     let mut state = lms_api::AppState::from_settings(&env.settings).expect("lms state");
-    let events = TenantEvents::connect(&env.settings.nats.url)
+    let events = TenantEvents::connect(&env.settings.redis.url)
         .await
-        .expect("connect nats (replica)");
+        .expect("connect redis (replica)");
     tokio::spawn(
         events
             .clone()

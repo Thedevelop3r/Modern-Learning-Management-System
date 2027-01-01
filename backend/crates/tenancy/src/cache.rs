@@ -86,6 +86,10 @@ impl<K: Eq + Hash + Clone, V: Clone> ExpiringCache<K, V> {
     pub(crate) fn invalidate(&self, key: &K) {
         self.lock().remove(key);
     }
+
+    pub(crate) fn clear(&self) {
+        self.lock().clear();
+    }
 }
 
 #[cfg(test)]
