@@ -25,7 +25,7 @@ import CertificatesDialog from "@/components/people/CertificatesDialog";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
-import { admitStudent, listStudents } from "@/lib/api/students";
+import { admitStudent, listStudentsPage } from "@/lib/api/students";
 import { listAcademicYears } from "@/lib/api/academicYears";
 import { studentReportCard, studentTranscript } from "@/lib/api/reportCards";
 import { ApiError } from "@/lib/api/http";
@@ -154,9 +154,16 @@ export default function OrganizationStudentsPage() {
     },
   ];
 
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(50);
+
   const studentsQuery = useQuery({
-    queryKey: ["students", accessToken],
-    queryFn: () => listStudents(clientApiOrigin(), accessToken as string),
+    queryKey: ["students", accessToken, page, pageSize],
+    queryFn: () =>
+      listStudentsPage(clientApiOrigin(), accessToken as string, {
+        limit: pageSize,
+        offset: page * pageSize,
+      }),
     enabled: !!accessToken,
   });
 
@@ -201,12 +208,25 @@ export default function OrganizationStudentsPage() {
       <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
         <DataTable
           columns={columns}
-          rows={studentsQuery.data}
+          rows={studentsQuery.data?.items}
           rowKey={(s) => s.user_id}
           isLoading={studentsQuery.isPending}
+          isFetching={studentsQuery.isFetching && !studentsQuery.isPending}
           error={studentsQuery.error as Error | null}
           onRetry={() => studentsQuery.refetch()}
           emptyMessage="No students yet — admit the first one above."
+          pagination={{
+            mode: "offset",
+            page,
+            pageSize,
+            total: studentsQuery.data?.total ?? 0,
+            onPageChange: setPage,
+            onPageSizeChange: (nextSize) => {
+              setPageSize(nextSize);
+              setPage(0);
+            },
+            pageSizeOptions: [25, 50, 100, 200],
+          }}
         />
       </GlassCard>
 

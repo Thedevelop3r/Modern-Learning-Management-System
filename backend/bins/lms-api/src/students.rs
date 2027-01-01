@@ -545,6 +545,10 @@ pub struct StudentQuery {
     pub program_id: Option<Uuid>,
     /// `active`, `graduated` or `withdrawn`.
     pub status: Option<String>,
+    /// Maximum rows to return (default 50, max 200).
+    pub limit: Option<i64>,
+    /// Row offset for pagination (default 0).
+    pub offset: Option<i64>,
 }
 
 /// Students the caller may view, ordered by student ID.
@@ -555,36 +559,66 @@ pub struct StudentQuery {
     security(("bearer" = [])),
     params(StudentQuery),
     responses(
-        (status = 200, description = "Students", body = [Student]),
+        (status = 200, description = "Students (total matching count in X-Total-Count header)", body = [Student]),
         (status = 403, description = "Missing user.view or student.admit", body = ProblemDetails)
     )
 )]
 async fn list_students(
     access: Access,
     Query(query): Query<StudentQuery>,
-) -> Result<Json<Vec<Student>>, ApiError> {
+) -> Result<(axum::http::HeaderMap, Json<Vec<Student>>), ApiError> {
     if !mlms_rbac::holds_anywhere(&access.grants, keys::USER_VIEW) {
         access.require_anywhere(keys::STUDENT_ADMIT)?;
     }
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let offset = query.offset.unwrap_or(0).max(0);
+
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM students st \
+         WHERE ($1::uuid IS NULL OR st.campus_id = $1) \
+           AND ($2::uuid IS NULL OR st.department_id = $2) \
+           AND ($3::uuid IS NULL OR st.program_id = $3) \
+           AND ($4::text IS NULL OR st.status = $4)",
+    )
+    .bind(query.campus_id)
+    .bind(query.department_id)
+    .bind(query.program_id)
+    .bind(&query.status)
+    .fetch_one(access.db())
+    .await?;
+
     let students: Vec<Student> = sqlx::query_as(student_select!(
         "WHERE ($1::uuid IS NULL OR st.campus_id = $1) \
            AND ($2::uuid IS NULL OR st.department_id = $2) \
            AND ($3::uuid IS NULL OR st.program_id = $3) \
            AND ($4::text IS NULL OR st.status = $4) \
-         ORDER BY st.student_id"
+         ORDER BY st.student_id \
+         LIMIT $5 OFFSET $6"
     ))
     .bind(query.campus_id)
     .bind(query.department_id)
     .bind(query.program_id)
-    .bind(query.status)
+    .bind(&query.status)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(access.db())
     .await?;
-    Ok(Json(
-        students
-            .into_iter()
-            .filter(|student| can_view(&access, &student_resource(student)))
-            .collect(),
-    ))
+
+    let visible: Vec<Student> = students
+        .into_iter()
+        .filter(|student| can_view(&access, &student_resource(student)))
+        .collect();
+
+    let mut headers = axum::http::HeaderMap::new();
+    if let Ok(val) = axum::http::HeaderValue::from_str(&total.to_string()) {
+        headers.insert(axum::http::HeaderName::from_static("x-total-count"), val);
+    }
+    headers.insert(
+        axum::http::header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        axum::http::HeaderValue::from_static("X-Total-Count"),
+    );
+
+    Ok((headers, Json(visible)))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
