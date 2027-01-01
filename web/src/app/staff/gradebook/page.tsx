@@ -16,6 +16,8 @@ import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Chip from "@mui/material/Chip";
+import Alert from "@mui/material/Alert";
+import UploadFileOutlinedIcon from "@mui/icons-material/UploadFileOutlined";
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
 import { RubricFormDialog, RubricScoreDialog } from "@/components/grading/RubricDialogs";
@@ -24,7 +26,12 @@ import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
 import { myDashboard } from "@/lib/api/dashboard";
 import { deleteRubric, getRubric } from "@/lib/api/rubrics";
-import { gradeSubmission, listSubmissions } from "@/lib/api/submissions";
+import {
+  gradeSubmission,
+  importGradesCsv,
+  listSubmissions,
+  type GradeImportReport,
+} from "@/lib/api/submissions";
 import { ApiError } from "@/lib/api/http";
 import type { PendingGrading, Submission } from "@/lib/api/types";
 
@@ -44,6 +51,153 @@ const columns: DataTableColumn<PendingGrading & { onGrade: () => void }>[] = [
   },
 ];
 
+function GradeImportDialog({
+  assignment,
+  onClose,
+}: {
+  assignment: PendingGrading;
+  onClose: () => void;
+}) {
+  const { accessToken } = useAuth();
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
+  const [csv, setCsv] = useState("student_id,score,feedback\n");
+  const [report, setReport] = useState<GradeImportReport | null>(null);
+
+  const previewMutation = useMutation({
+    mutationFn: () =>
+      importGradesCsv(clientApiOrigin(), accessToken as string, assignment.assignment_id, csv, true),
+    onSuccess: (data) => setReport(data),
+    onError: (error) => {
+      showToast(error instanceof ApiError ? error.message : "Could not preview CSV.", "error");
+    },
+  });
+
+  const commitMutation = useMutation({
+    mutationFn: () =>
+      importGradesCsv(
+        clientApiOrigin(),
+        accessToken as string,
+        assignment.assignment_id,
+        csv,
+        false,
+      ),
+    onSuccess: (data) => {
+      setReport(data);
+      if (data.applied) {
+        showToast(`Imported ${data.valid_count} grade(s).`, "success");
+        queryClient.invalidateQueries({ queryKey: ["submissions", assignment.assignment_id] });
+        queryClient.invalidateQueries({ queryKey: ["my-dashboard"] });
+        onClose();
+      }
+    },
+    onError: (error) => {
+      showToast(error instanceof ApiError ? error.message : "Could not import grades.", "error");
+    },
+  });
+
+  async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setCsv(text);
+    setReport(null);
+  }
+
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="md">
+      <DialogTitle>Import grades from CSV — {assignment.title}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          <Typography variant="body2" color="text.secondary">
+            Upload or paste CSV with columns <code>student_id</code>, <code>score</code>, and
+            optional <code>feedback</code>. Preview first to catch any row errors before saving.
+          </Typography>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <Button component="label" size="small" variant="outlined" startIcon={<UploadFileOutlinedIcon />}>
+              Choose CSV file
+              <input type="file" accept=".csv,text/csv" hidden onChange={handleFileChange} />
+            </Button>
+          </Stack>
+          <TextField
+            label="CSV content"
+            multiline
+            minRows={5}
+            maxRows={10}
+            value={csv}
+            onChange={(e) => {
+              setCsv(e.target.value);
+              setReport(null);
+            }}
+            fullWidth
+            size="small"
+          />
+          {report ? (
+            <Stack spacing={1.5}>
+              <Alert severity={report.error_count === 0 ? "success" : "warning"}>
+                {report.valid_count} valid row(s), {report.error_count} error(s).
+                {report.error_count > 0 ? " Fix the highlighted rows before committing." : " Ready to commit."}
+              </Alert>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Line</TableCell>
+                    <TableCell>Student ID</TableCell>
+                    <TableCell>Name</TableCell>
+                    <TableCell align="right">Score</TableCell>
+                    <TableCell>Status</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {report.rows.map((row) => (
+                    <TableRow key={`${row.line}-${row.student_id}`}>
+                      <TableCell>{row.line}</TableCell>
+                      <TableCell>{row.student_id || "—"}</TableCell>
+                      <TableCell>{row.display_name ?? "—"}</TableCell>
+                      <TableCell align="right">{row.score ?? "—"}</TableCell>
+                      <TableCell>
+                        {row.error ? (
+                          <Typography variant="caption" color="error">
+                            {row.error}
+                          </Typography>
+                        ) : (
+                          <Chip size="small" label="Valid" color="success" />
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Stack>
+          ) : null}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button
+          variant="outlined"
+          disabled={!csv.trim() || previewMutation.isPending || commitMutation.isPending}
+          onClick={() => previewMutation.mutate()}
+        >
+          {previewMutation.isPending ? "Previewing…" : "Preview"}
+        </Button>
+        <Button
+          variant="contained"
+          disabled={
+            !report ||
+            report.error_count > 0 ||
+            report.valid_count === 0 ||
+            commitMutation.isPending
+          }
+          onClick={() => commitMutation.mutate()}
+        >
+          {commitMutation.isPending ? "Importing…" : "Commit grades"}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 function GradingDialog({
   assignment,
   onClose,
@@ -56,6 +210,7 @@ function GradingDialog({
   const queryClient = useQueryClient();
   const [scores, setScores] = useState<Record<string, string>>({});
   const [rubricFormOpen, setRubricFormOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [scoringSubmission, setScoringSubmission] = useState<Submission | null>(null);
 
   const submissionsQuery = useQuery({
@@ -121,9 +276,19 @@ function GradingDialog({
               </Button>
             </>
           ) : (
-            <Button size="small" onClick={() => setRubricFormOpen(true)}>
-              Add rubric
-            </Button>
+            <>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<UploadFileOutlinedIcon />}
+                onClick={() => setImportOpen(true)}
+              >
+                Import CSV
+              </Button>
+              <Button size="small" onClick={() => setRubricFormOpen(true)}>
+                Add rubric
+              </Button>
+            </>
           )}
         </Stack>
         {submissionsQuery.isPending || rubricQuery.isPending ? (
@@ -206,6 +371,10 @@ function GradingDialog({
           existingRubric={rubric}
           onClose={() => setRubricFormOpen(false)}
         />
+      ) : null}
+
+      {importOpen ? (
+        <GradeImportDialog assignment={assignment} onClose={() => setImportOpen(false)} />
       ) : null}
 
       {scoringSubmission && rubric ? (

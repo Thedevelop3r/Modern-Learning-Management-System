@@ -82,6 +82,26 @@ const SUBMISSION_SELECT: &str = "SELECT rs.section_id, rs.state, rs.submitted_by
      LEFT JOIN users pu ON pu.id = rs.published_by \
      WHERE rs.section_id = $1";
 
+/// Returns `409 Conflict` if results for `section_id` have already been
+/// published; post-publication edits must go through grade change requests.
+pub(crate) async fn ensure_results_not_published(
+    conn: &mut PgConnection,
+    section_id: Uuid,
+) -> Result<(), ApiError> {
+    let state: Option<String> =
+        sqlx::query_scalar("SELECT state FROM result_submissions WHERE section_id = $1")
+            .bind(section_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    if state.as_deref() == Some("published") {
+        return Err(ApiError::Conflict(
+            "Results for this section are already published; use grade change requests instead"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 /// A section with no row yet is simply in the initial `draft` state.
 async fn fetch_submission(
     conn: &mut PgConnection,
