@@ -34,21 +34,6 @@ export const provisionerMock = {
   ],
 };
 
-export const organizationMock = {
-  stats: [
-    { label: "Active students", value: "842", delta: "+24", trend: trendUp, direction: "up" as const },
-    { label: "Staff accounts", value: "61", delta: "+2", trend: trendFlat, direction: "up" as const },
-    { label: "Pending admissions", value: "15", delta: "+5", trend: trendUp, direction: "up" as const },
-    { label: "Fee collection", value: "94%", delta: "+1.2%", trend: trendUp, direction: "up" as const },
-  ] satisfies StatDatum[],
-  students: [
-    { name: "Zoya Khan", program: "Grade 5", status: "active", guardian: "Imran Khan" },
-    { name: "Ali Raza", program: "Grade 8", status: "active", guardian: "Ayesha Malik" },
-    { name: "Omar Sheikh", program: "Grade 3", status: "active", guardian: "Nida Sheikh" },
-    { name: "Hamza Ali", program: "BSCS", status: "graduated", guardian: "—" },
-  ],
-};
-
 export const studentMock = {
   stats: [
     { label: "Current GPA", value: "3.72", delta: "+0.08", trend: trendUp, direction: "up" as const },
