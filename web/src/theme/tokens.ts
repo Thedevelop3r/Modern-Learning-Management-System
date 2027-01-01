@@ -26,9 +26,9 @@ export const surface = {
   light: {
     page: "#f6f7fb",
     raised: "#ffffff",
-    glass: "rgba(255,255,255,0.72)",
-    glassBorder: "rgba(15,23,42,0.08)",
-    glassHighlight: "rgba(15,23,42,0.04)",
+    glass: "rgba(255,255,255,0.82)",
+    glassBorder: "rgba(15,23,42,0.14)",
+    glassHighlight: "rgba(15,23,42,0.06)",
   },
 };
 
@@ -62,10 +62,18 @@ export const viz = {
     serious: "#ec835a",
     critical: "#d03b3b",
   },
+  /** Darkened status text tokens meeting WCAG AA (>= 4.5:1) on light tinted chips and surfaces. */
+  statusLight: {
+    good: "#146c2e",
+    warning: "#8a4b00",
+    serious: "#9a3412",
+    critical: "#b91c1c",
+    muted: "#4b5563",
+  },
   ink: {
     primary: { light: "#0b0b0b", dark: "#f0efec" },
-    secondary: { light: "#52514e", dark: "#c3c2b7" },
-    muted: "#898781",
+    secondary: { light: "#475569", dark: "#c3c2b7" },
+    muted: "#64748b",
   },
   chartSurface: { light: "#fcfcfb", dark: "#1a1a19" },
 };
