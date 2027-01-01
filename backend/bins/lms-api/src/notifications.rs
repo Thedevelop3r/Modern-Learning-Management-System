@@ -37,25 +37,59 @@ pub struct Notification {
     pub created_at: String,
 }
 
-const NOTIFICATION_SELECT: &str = "SELECT id, title, body, read_at IS NOT NULL AS read, \
-     to_json(created_at) #>> '{}' AS created_at FROM notifications WHERE user_id = $1 \
-     ORDER BY created_at DESC LIMIT 50";
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct NotificationQuery {
+    /// Maximum rows to return (default 50, max 200).
+    pub limit: Option<i64>,
+    /// RFC3339 cursor (`created_at` of the last seen item) to fetch older notifications.
+    pub before: Option<String>,
+}
 
-/// The signed-in user's 50 most recent notifications, newest first.
+const NOTIFICATION_SELECT: &str = "SELECT id, title, body, read_at IS NOT NULL AS read, \
+     to_json(created_at) #>> '{}' AS created_at FROM notifications \
+     WHERE user_id = $1 \
+       AND ($2::timestamptz IS NULL OR created_at < $2::timestamptz) \
+     ORDER BY created_at DESC LIMIT $3";
+
+/// The signed-in user's notifications, newest first, cursor-paginated.
 #[utoipa::path(
     get,
     path = "/v1/me/notifications",
     tag = "dashboard",
     security(("bearer" = [])),
-    responses((status = 200, description = "Recent notifications, newest first", body = [Notification]))
+    params(NotificationQuery),
+    responses((status = 200, description = "Recent notifications, newest first (next cursor in X-Next-Cursor header)", body = [Notification]))
 )]
-async fn list_notifications(access: Access) -> Result<Json<Vec<Notification>>, ApiError> {
-    Ok(Json(
-        sqlx::query_as(NOTIFICATION_SELECT)
-            .bind(access.user_id())
-            .fetch_all(access.db())
-            .await?,
-    ))
+async fn list_notifications(
+    access: Access,
+    axum::extract::Query(query): axum::extract::Query<NotificationQuery>,
+) -> Result<(axum::http::HeaderMap, Json<Vec<Notification>>), ApiError> {
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let mut rows: Vec<Notification> = sqlx::query_as(NOTIFICATION_SELECT)
+        .bind(access.user_id())
+        .bind(query.before.as_deref())
+        .bind(limit + 1)
+        .fetch_all(access.db())
+        .await?;
+
+    let has_more = rows.len() as i64 > limit;
+    if has_more {
+        rows.truncate(limit as usize);
+    }
+
+    let mut headers = axum::http::HeaderMap::new();
+    if has_more
+        && let Some(last) = rows.last()
+        && let Ok(val) = axum::http::HeaderValue::from_str(&last.created_at)
+    {
+        headers.insert(axum::http::HeaderName::from_static("x-next-cursor"), val);
+    }
+    headers.insert(
+        axum::http::header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        axum::http::HeaderValue::from_static("X-Next-Cursor"),
+    );
+
+    Ok((headers, Json(rows)))
 }
 
 /// Marks one of the signed-in user's own notifications read. A no-op if

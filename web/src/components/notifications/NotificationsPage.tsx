@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
@@ -18,7 +18,7 @@ import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
 import {
   listNotificationPreferences,
-  listNotifications,
+  listNotificationsPage,
   markNotificationRead,
   setNotificationPreference,
 } from "@/lib/api/notifications";
@@ -36,11 +36,19 @@ export default function NotificationsPage() {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
 
-  const notificationsQuery = useQuery({
+  const notificationsQuery = useInfiniteQuery({
     queryKey: ["notifications", accessToken],
-    queryFn: () => listNotifications(clientApiOrigin(), accessToken as string),
+    queryFn: ({ pageParam }) =>
+      listNotificationsPage(clientApiOrigin(), accessToken as string, {
+        limit: 50,
+        before: pageParam,
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: !!accessToken,
   });
+
+  const notifications = notificationsQuery.data?.pages.flatMap((page) => page.items) ?? [];
 
   const preferencesQuery = useQuery({
     queryKey: ["notification-preferences", accessToken],
@@ -83,12 +91,12 @@ export default function NotificationsPage() {
               Loading…
             </Typography>
           ) : null}
-          {(notificationsQuery.data ?? []).length === 0 && !notificationsQuery.isPending ? (
+          {notifications.length === 0 && !notificationsQuery.isPending ? (
             <Typography variant="body2" color="text.secondary">
               Nothing yet.
             </Typography>
           ) : null}
-          {(notificationsQuery.data ?? []).map((n) => (
+          {notifications.map((n) => (
             <Stack key={n.id} direction="row" alignItems="center" justifyContent="space-between">
               <Stack>
                 <Stack direction="row" spacing={1} alignItems="center">
@@ -108,6 +116,17 @@ export default function NotificationsPage() {
               ) : null}
             </Stack>
           ))}
+          {notificationsQuery.hasNextPage ? (
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={notificationsQuery.isFetchingNextPage}
+              onClick={() => notificationsQuery.fetchNextPage()}
+              sx={{ alignSelf: "flex-start", mt: 1 }}
+            >
+              {notificationsQuery.isFetchingNextPage ? "Loading older…" : "Load older"}
+            </Button>
+          ) : null}
         </Stack>
       </GlassCard>
 

@@ -172,17 +172,57 @@ async fn can_view(
     }
 }
 
-/// Every announcement visible to the signed-in user, newest first, each
-/// with whether they've already read it.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct AnnouncementQuery {
+    /// Maximum rows to return (default 50, max 200).
+    pub limit: Option<i64>,
+    /// RFC3339 cursor (`created_at` of the last seen item) to fetch older announcements.
+    pub before: Option<String>,
+}
+
+/// Announcements visible to the signed-in user, newest first, cursor-paginated,
+/// each with whether they've already read it.
 #[utoipa::path(
     get,
     path = "/v1/announcements",
     tag = "communication",
     security(("bearer" = [])),
-    responses((status = 200, description = "Visible announcements", body = [Announcement]))
+    params(AnnouncementQuery),
+    responses((status = 200, description = "Visible announcements (next cursor in X-Next-Cursor header)", body = [Announcement]))
 )]
-async fn list_announcements(access: Access) -> Result<Json<Vec<Announcement>>, ApiError> {
-    Ok(Json(visible_announcements(&access).await?))
+async fn list_announcements(
+    access: Access,
+    axum::extract::Query(query): axum::extract::Query<AnnouncementQuery>,
+) -> Result<(axum::http::HeaderMap, Json<Vec<Announcement>>), ApiError> {
+    let limit = query.limit.unwrap_or(50).clamp(1, 200) as usize;
+    let mut rows: Vec<Announcement> = visible_announcements(&access)
+        .await?
+        .into_iter()
+        .filter(|a| match query.before.as_deref() {
+            Some(cursor) => a.created_at.as_str() < cursor,
+            None => true,
+        })
+        .take(limit + 1)
+        .collect();
+
+    let has_more = rows.len() > limit;
+    if has_more {
+        rows.truncate(limit);
+    }
+
+    let mut headers = axum::http::HeaderMap::new();
+    if has_more
+        && let Some(last) = rows.last()
+        && let Ok(val) = axum::http::HeaderValue::from_str(&last.created_at)
+    {
+        headers.insert(axum::http::HeaderName::from_static("x-next-cursor"), val);
+    }
+    headers.insert(
+        axum::http::header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        axum::http::HeaderValue::from_static("X-Next-Cursor"),
+    );
+
+    Ok((headers, Json(rows)))
 }
 
 /// Every announcement visible to `access`'s user, newest first, each with
