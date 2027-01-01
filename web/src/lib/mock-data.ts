@@ -47,17 +47,3 @@ export const studentMock = {
     { course: "World History", teacher: "Mr. Baig", grade: "A", progress: 91 },
   ],
 };
-
-export const staffMock = {
-  stats: [
-    { label: "Active classes", value: "6", trend: trendFlat, direction: "up" as const },
-    { label: "Students taught", value: "184", delta: "+12", trend: trendUp, direction: "up" as const },
-    { label: "Pending grading", value: "27", delta: "+9", trend: trendUp, direction: "up" as const, goodDirection: "down" as const },
-    { label: "Avg. class score", value: "81%", delta: "+2%", trend: trendUp, direction: "up" as const },
-  ] satisfies StatDatum[],
-  classes: [
-    { name: "Physics 101 — Section A", students: 32, nextSession: "Mon 9:00 AM" },
-    { name: "Physics 101 — Section B", students: 29, nextSession: "Mon 11:00 AM" },
-    { name: "Advanced Mechanics", students: 18, nextSession: "Tue 2:00 PM" },
-  ],
-};
