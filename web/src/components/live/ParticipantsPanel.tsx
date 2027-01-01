@@ -10,6 +10,7 @@ import MicOffOutlinedIcon from "@mui/icons-material/MicOffOutlined";
 import RecordVoiceOverOutlinedIcon from "@mui/icons-material/RecordVoiceOverOutlined";
 import PersonRemoveOutlinedIcon from "@mui/icons-material/PersonRemoveOutlined";
 import PanToolOutlinedIcon from "@mui/icons-material/PanToolOutlined";
+import UserAvatar from "@/components/ui/UserAvatar";
 import type { ParticipantInfo, SfuRole } from "@/lib/live/protocol";
 
 export default function ParticipantsPanel({
@@ -54,6 +55,7 @@ export default function ParticipantsPanel({
             sx={{ p: 1, borderRadius: 1, "&:hover": { bgcolor: "action.hover" } }}
           >
             <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+              <UserAvatar userId={p.user_id || undefined} name={p.display_name} size={24} />
               {raisedHands.has(p.participant_id) ? (
                 <PanToolOutlinedIcon sx={{ fontSize: 16, color: "#FBBF24" }} />
               ) : null}

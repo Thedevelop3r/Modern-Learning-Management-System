@@ -69,6 +69,7 @@ pub struct Me {
     /// The account's permissions require two-factor authentication and it
     /// is off; most endpoints refuse requests until it is on.
     pub two_factor_required: bool,
+    pub avatar_url: Option<String>,
     pub roles: Vec<String>,
     /// Effective permissions at any scope, for deciding what clients show.
     /// Requests are still authorised against the specific resource.
@@ -300,14 +301,14 @@ async fn change_password(
 )]
 async fn me(State(state): State<AppState>, user: AuthUser) -> Result<Json<Me>, ApiError> {
     let db = &user.tenant.db;
-    let row: Option<(Option<String>, Option<String>, String, bool)> = sqlx::query_as(
-        "SELECT email, username, display_name, must_change_password FROM users \
+    let row: Option<(Option<String>, Option<String>, String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT email, username, display_name, must_change_password, avatar_key FROM users \
          WHERE id = $1 AND status = 'active'",
     )
     .bind(user.user_id)
     .fetch_optional(db)
     .await?;
-    let Some((email, username, display_name, must_change_password)) = row else {
+    let Some((email, username, display_name, must_change_password, avatar_key)) = row else {
         return Err(ApiError::Unauthorized);
     };
 
@@ -326,6 +327,7 @@ async fn me(State(state): State<AppState>, user: AuthUser) -> Result<Json<Me>, A
     let two_factor_enabled = two_factor::enabled(db, user.user_id).await?;
     let two_factor_required =
         state.require_admin_two_factor && two_factor::admin_grants(&grants) && !two_factor_enabled;
+    let avatar_url = avatar_key.map(|_| format!("/v1/users/{}/avatar", user.user_id));
 
     let record = &user.tenant.record;
     Ok(Json(Me {
@@ -336,6 +338,7 @@ async fn me(State(state): State<AppState>, user: AuthUser) -> Result<Json<Me>, A
         must_change_password,
         two_factor_enabled,
         two_factor_required,
+        avatar_url,
         roles,
         permissions,
         organization: OrganizationSummary {
