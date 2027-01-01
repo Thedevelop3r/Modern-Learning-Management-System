@@ -33,17 +33,3 @@ export const provisionerMock = {
     { name: "Orbit Learning", slug: "orbit", status: "suspended", students: 56 },
   ],
 };
-
-export const studentMock = {
-  stats: [
-    { label: "Current GPA", value: "3.72", delta: "+0.08", trend: trendUp, direction: "up" as const },
-    { label: "Attendance", value: "96%", delta: "-1%", trend: trendDown, direction: "down" as const, goodDirection: "up" as const },
-    { label: "Assignments due", value: "3", trend: trendFlat, direction: "up" as const },
-    { label: "Unread announcements", value: "2", trend: trendFlat, direction: "up" as const },
-  ] satisfies StatDatum[],
-  enrollments: [
-    { course: "Physics 101", teacher: "Mr. Siddiqui", grade: "A-", progress: 82 },
-    { course: "Calculus II", teacher: "Ms. Fatima", grade: "B+", progress: 74 },
-    { course: "World History", teacher: "Mr. Baig", grade: "A", progress: 91 },
-  ],
-};
