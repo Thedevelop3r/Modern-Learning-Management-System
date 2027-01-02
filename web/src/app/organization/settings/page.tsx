@@ -19,6 +19,7 @@ import DeleteOutlineOutlinedIcon from "@mui/icons-material/DeleteOutlineOutlined
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
 import OidcSettingsSection from "@/components/settings/OidcSettingsSection";
+import RolesSettingsSection from "@/components/settings/RolesSettingsSection";
 import TwoFactorSettingsSection from "@/components/settings/TwoFactorSettingsSection";
 import WebhooksSettingsSection from "@/components/settings/WebhooksSettingsSection";
 import StatusChip from "@/components/ui/StatusChip";
@@ -425,6 +426,7 @@ export default function OrganizationSettingsPage() {
       <CustomDomainsSection />
       <MailDomainSection />
       <TwoFactorSettingsSection />
+      <RolesSettingsSection />
       <OidcSettingsSection />
       <WebhooksSettingsSection />
     </Stack>
