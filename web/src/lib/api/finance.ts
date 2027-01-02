@@ -229,3 +229,53 @@ export function rejectPaymentSubmission(
   });
 }
 
+export interface ActivePaymentGateway {
+  provider: PaymentProvider;
+  currency: string;
+  bank_instructions: string | null;
+}
+
+export interface CheckoutResponse {
+  submission_id: string;
+  provider: PaymentProvider;
+  reference: string;
+  checkout_url: string | null;
+  bank_instructions: string | null;
+}
+
+export function listActivePaymentGateways(
+  origin: string,
+  accessToken: string,
+): Promise<ActivePaymentGateway[]> {
+  return apiRequest<ActivePaymentGateway[]>(origin, "/v1/finance/payment-gateways/active", {
+    accessToken,
+  });
+}
+
+export function createInvoiceCheckout(
+  origin: string,
+  accessToken: string,
+  invoiceId: string,
+  body: { provider: PaymentProvider; return_url?: string },
+): Promise<CheckoutResponse> {
+  return apiRequest<CheckoutResponse>(origin, `/v1/invoices/${invoiceId}/checkout`, {
+    method: "POST",
+    accessToken,
+    body,
+  });
+}
+
+export function submitInvoiceReceipt(
+  origin: string,
+  accessToken: string,
+  invoiceId: string,
+  body: { reference: string; receipt_url?: string; note?: string },
+): Promise<{ id: string; status: string }> {
+  return apiRequest(origin, `/v1/invoices/${invoiceId}/receipt`, {
+    method: "POST",
+    accessToken,
+    body,
+  });
+}
+
+
