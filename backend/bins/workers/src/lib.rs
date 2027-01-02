@@ -28,6 +28,8 @@
 //! PLAN.md's own NATS JetStream option is the scale-up path if a future
 //! job kind needs real concurrency.
 
+mod recorder;
+
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -81,6 +83,10 @@ pub struct Worker {
     /// `None` unless `settings.transcode.ffmpeg_path` is configured -- see
     /// `mlms_config::TranscodeSettings`'s own doc comment.
     ffmpeg_path: Option<String>,
+    /// Room token issuer and SFU signalling URL used by the live-class
+    /// `LiveRole::Recorder` worker.
+    room_tokens: mlms_live::RoomTokenKeys,
+    signalling_url: String,
 }
 
 impl Worker {
@@ -106,6 +112,10 @@ impl Worker {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .build()?;
+        let room_tokens = mlms_live::RoomTokenKeys::new(
+            settings.live.room_token_secret.as_bytes(),
+            Duration::from_secs(settings.live.room_token_ttl_secs),
+        );
         Ok(Self {
             control,
             registry,
@@ -121,6 +131,8 @@ impl Worker {
             storage: mlms_storage::client(&settings.object_storage),
             object_storage: Arc::new(settings.object_storage.clone()),
             ffmpeg_path: settings.transcode.ffmpeg_path.clone(),
+            room_tokens,
+            signalling_url: settings.live.signalling_url.clone(),
         })
     }
 
@@ -1288,7 +1300,6 @@ impl Worker {
             &self.object_storage.bucket_prefix,
             TenantId::from_uuid(tenant_id),
         );
-        let manifest_key = format!("recordings/{session_id}/index.m3u8");
 
         sqlx::query(
             "UPDATE live_session_recordings \
@@ -1299,14 +1310,51 @@ impl Worker {
         .execute(pool)
         .await?;
 
-        tracing::info!(
-            %tenant_id,
-            %session_id,
-            ffmpeg = %ffmpeg_path,
-            bucket = %bucket,
-            manifest_key = %manifest_key,
-            "live recording worker initialized for session"
-        );
+        match recorder::record_session(recorder::RecorderParams {
+            tenant_id,
+            session_id,
+            signalling_url: &self.signalling_url,
+            room_tokens: &self.room_tokens,
+            ffmpeg_path,
+            storage: &self.storage,
+            bucket: &bucket,
+        })
+        .await
+        {
+            Ok(outcome) => {
+                sqlx::query(
+                    "UPDATE live_session_recordings \
+                     SET status = 'ready', manifest_key = $2, duration_secs = $3, \
+                         error = NULL, completed_at = now(), updated_at = now() \
+                     WHERE session_id = $1",
+                )
+                .bind(session_id)
+                .bind(&outcome.manifest_key)
+                .bind(outcome.duration_secs)
+                .execute(pool)
+                .await?;
+                tracing::info!(
+                    %tenant_id,
+                    %session_id,
+                    manifest_key = %outcome.manifest_key,
+                    duration_secs = outcome.duration_secs,
+                    "live recording completed and uploaded"
+                );
+            }
+            Err(err) => {
+                let message = err.to_string();
+                sqlx::query(
+                    "UPDATE live_session_recordings \
+                     SET status = 'failed', error = $2, updated_at = now() \
+                     WHERE session_id = $1",
+                )
+                .bind(session_id)
+                .bind(&message)
+                .execute(pool)
+                .await?;
+                tracing::error!(%tenant_id, %session_id, error = %message, "live recording failed");
+            }
+        }
         Ok(())
     }
 }
