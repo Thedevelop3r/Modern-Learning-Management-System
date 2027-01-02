@@ -95,6 +95,7 @@ export const personas: Record<PersonaKey, Persona> = {
       { label: "Moderation", href: "/organization/moderation", icon: FlagOutlinedIcon },
       { label: "Notifications", href: "/organization/notifications", icon: NotificationsOutlinedIcon },
       { label: "Custom fields", href: "/organization/custom-fields", icon: TuneOutlinedIcon },
+      { label: "Audit log", href: "/organization/audit-log", icon: HistoryOutlinedIcon },
       { label: "Settings", href: "/organization/settings", icon: SettingsOutlinedIcon },
     ],
   },
