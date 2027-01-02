@@ -46,6 +46,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(promote_level))
         .routes(routes!(my_promotion_history))
         .routes(routes!(student_promotion_history))
+        .routes(routes!(rollover_academic_year))
 }
 
 fn forbidden() -> ApiError {
@@ -749,6 +750,224 @@ async fn student_promotion_history(
         return Err(forbidden());
     }
     Ok(Json(fetch_promotion_history(&mut conn, student_id).await?))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct AcademicYearRolloverBody {
+    pub source_year_id: Uuid,
+    pub target_year_id: Uuid,
+    #[serde(default = "default_true")]
+    pub clone_offerings_and_sections: bool,
+    #[serde(default = "default_true")]
+    pub clone_timetables: bool,
+    #[serde(default = "default_true")]
+    pub set_target_as_current: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AcademicYearRolloverResult {
+    pub cloned_offerings: i64,
+    pub cloned_sections: i64,
+    pub cloned_timetable_periods: i64,
+    pub target_marked_current: bool,
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/academic-years/rollover",
+    tag = "promotion",
+    security(("bearer" = [])),
+    request_body = AcademicYearRolloverBody,
+    responses(
+        (status = 200, description = "Academic year rolled over", body = AcademicYearRolloverResult),
+        (status = 403, description = "Missing org.structure.manage", body = ProblemDetails),
+        (status = 404, description = "Source or target academic year not found", body = ProblemDetails),
+        (status = 422, description = "Invalid rollover parameters", body = ProblemDetails)
+    )
+)]
+async fn rollover_academic_year(
+    access: Access,
+    Json(body): Json<AcademicYearRolloverBody>,
+) -> Result<Json<AcademicYearRolloverResult>, ApiError> {
+    access.require(keys::ORG_STRUCTURE_MANAGE, &mlms_rbac::Resource::org())?;
+    if body.source_year_id == body.target_year_id {
+        return Err(ApiError::Unprocessable(
+            "source_year_id and target_year_id must be different".into(),
+        ));
+    }
+
+    let mut tx = access.db().begin().await?;
+    let source_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM academic_years WHERE id = $1)")
+            .bind(body.source_year_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let target_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM academic_years WHERE id = $1)")
+            .bind(body.target_year_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if !source_exists || !target_exists {
+        return Err(ApiError::NotFound(
+            "Source or target academic year not found".into(),
+        ));
+    }
+
+    let mut cloned_offerings: i64 = 0;
+    let mut cloned_sections: i64 = 0;
+    let mut cloned_timetable_periods: i64 = 0;
+
+    if body.clone_offerings_and_sections {
+        let source_terms: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, name FROM terms WHERE academic_year_id = $1 ORDER BY starts_on",
+        )
+        .bind(body.source_year_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let target_terms: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, name FROM terms WHERE academic_year_id = $1 ORDER BY starts_on",
+        )
+        .bind(body.target_year_id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        if !source_terms.is_empty() && target_terms.is_empty() {
+            return Err(ApiError::Unprocessable(
+                "Target academic year must have at least one term before cloning offerings".into(),
+            ));
+        }
+
+        for (idx, (src_term_id, src_term_name)) in source_terms.iter().enumerate() {
+            let target_term_id = target_terms
+                .iter()
+                .find(|(_, name)| name.eq_ignore_ascii_case(src_term_name))
+                .or_else(|| target_terms.get(idx))
+                .or_else(|| target_terms.last())
+                .map(|(id, _)| *id);
+            let Some(target_term_id) = target_term_id else {
+                continue;
+            };
+
+            let src_offerings: Vec<(Uuid, Uuid)> = sqlx::query_as(
+                "SELECT id, course_id FROM course_offerings WHERE term_id = $1",
+            )
+            .bind(src_term_id)
+            .fetch_all(&mut *tx)
+            .await?;
+
+            for (src_offering_id, course_id) in src_offerings {
+                let candidate_offering_id = new_id();
+                let inserted = sqlx::query(
+                    "INSERT INTO course_offerings (id, course_id, term_id) \
+                     VALUES ($1, $2, $3) ON CONFLICT (course_id, term_id) DO NOTHING",
+                )
+                .bind(candidate_offering_id)
+                .bind(course_id)
+                .bind(target_term_id)
+                .execute(&mut *tx)
+                .await?;
+                cloned_offerings += inserted.rows_affected() as i64;
+
+                let target_offering_id: Uuid = sqlx::query_scalar(
+                    "SELECT id FROM course_offerings WHERE course_id = $1 AND term_id = $2",
+                )
+                .bind(course_id)
+                .bind(target_term_id)
+                .fetch_one(&mut *tx)
+                .await?;
+
+                let src_sections: Vec<(Uuid, String, Option<Uuid>, Option<i32>)> = sqlx::query_as(
+                    "SELECT id, code, campus_id, capacity FROM sections WHERE offering_id = $1",
+                )
+                .bind(src_offering_id)
+                .fetch_all(&mut *tx)
+                .await?;
+
+                for (src_section_id, code, campus_id, capacity) in src_sections {
+                    let new_section_id = new_id();
+                    let sec_res = sqlx::query(
+                        "INSERT INTO sections (id, offering_id, code, campus_id, capacity) \
+                         VALUES ($1, $2, $3, $4, $5) ON CONFLICT (offering_id, code) DO NOTHING",
+                    )
+                    .bind(new_section_id)
+                    .bind(target_offering_id)
+                    .bind(&code)
+                    .bind(campus_id)
+                    .bind(capacity)
+                    .execute(&mut *tx)
+                    .await?;
+
+                    if sec_res.rows_affected() > 0 {
+                        cloned_sections += 1;
+                        if body.clone_timetables {
+                            let periods: Vec<(i16, String, String, Option<String>)> =
+                                sqlx::query_as(
+                                    "SELECT day_of_week, starts_at::text, ends_at::text, location \
+                                     FROM timetable_periods WHERE section_id = $1",
+                                )
+                                .bind(src_section_id)
+                                .fetch_all(&mut *tx)
+                                .await?;
+                            for (dow, starts_at, ends_at, location) in periods {
+                                sqlx::query(
+                                    "INSERT INTO timetable_periods \
+                                        (id, section_id, day_of_week, starts_at, ends_at, location) \
+                                     VALUES ($1, $2, $3, $4::time, $5::time, $6)",
+                                )
+                                .bind(new_id())
+                                .bind(new_section_id)
+                                .bind(dow)
+                                .bind(&starts_at)
+                                .bind(&ends_at)
+                                .bind(&location)
+                                .execute(&mut *tx)
+                                .await?;
+                                cloned_timetable_periods += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if body.set_target_as_current {
+        sqlx::query("UPDATE academic_years SET is_current = false WHERE is_current = true")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE academic_years SET is_current = true, updated_at = now() WHERE id = $1")
+            .bind(body.target_year_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    audit::record(
+        &mut tx,
+        access.user_id(),
+        "academic_year.rollover",
+        "academic_year",
+        &body.target_year_id.to_string(),
+        json!({
+            "source_year_id": body.source_year_id,
+            "cloned_offerings": cloned_offerings,
+            "cloned_sections": cloned_sections,
+            "cloned_timetable_periods": cloned_timetable_periods,
+            "target_marked_current": body.set_target_as_current
+        }),
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(Json(AcademicYearRolloverResult {
+        cloned_offerings,
+        cloned_sections,
+        cloned_timetable_periods,
+        target_marked_current: body.set_target_as_current,
+    }))
 }
 
 #[cfg(test)]

@@ -24,6 +24,7 @@ import RuleOutlinedIcon from "@mui/icons-material/RuleOutlined";
 import PlayArrowOutlinedIcon from "@mui/icons-material/PlayArrowOutlined";
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
+import AcademicYearRolloverSection from "@/components/organization/AcademicYearRolloverSection";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
@@ -358,6 +359,8 @@ export default function OrganizationPromotionPage() {
           </Typography>
         )}
       </GlassCard>
+
+      <AcademicYearRolloverSection />
 
       <Dialog open={levelDialogOpen} onClose={() => setLevelDialogOpen(false)} fullWidth maxWidth="xs">
         <DialogTitle>Add level</DialogTitle>
