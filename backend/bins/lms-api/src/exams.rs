@@ -36,6 +36,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(set_accommodation))
         .routes(routes!(list_moderation_notes, add_moderation_note))
         .routes(routes!(my_exams))
+        .routes(routes!(my_exam_history))
+        .routes(routes!(my_exam_admit_card))
 }
 
 fn forbidden() -> ApiError {
@@ -763,3 +765,186 @@ async fn my_exams(access: Access) -> Result<Json<Vec<MyExam>>, ApiError> {
     .await?;
     Ok(Json(exams))
 }
+
+/// The signed-in student's past exams, newest first.
+#[utoipa::path(
+    get,
+    path = "/v1/me/exams/history",
+    tag = "exams",
+    security(("bearer" = [])),
+    responses((status = 200, description = "Past exams", body = [MyExam]))
+)]
+async fn my_exam_history(access: Access) -> Result<Json<Vec<MyExam>>, ApiError> {
+    let exams = sqlx::query_as(
+        "SELECT e.id, e.section_id, s.code AS section_code, c.code AS course_code, \
+         c.title AS course_title, e.title, \
+         to_char(e.exam_date, 'YYYY-MM-DD') AS exam_date, \
+         to_char(e.starts_at, 'HH24:MI') AS starts_at, \
+         to_char(e.ends_at, 'HH24:MI') AS ends_at, e.room, es.seat_number, \
+         coalesce(ea.extra_minutes, 0) AS extra_minutes, \
+         coalesce(ea.break_minutes, 0) AS break_minutes, \
+         to_char(e.ends_at + make_interval(mins => coalesce(ea.extra_minutes, 0)), 'HH24:MI') \
+             AS effective_ends_at \
+         FROM exams e \
+         JOIN sections s ON s.id = e.section_id \
+         JOIN course_offerings o ON o.id = s.offering_id \
+         JOIN courses c ON c.id = o.course_id \
+         JOIN enrollments en ON en.section_id = e.section_id \
+           AND en.student_user_id = $1 \
+         LEFT JOIN exam_seats es ON es.exam_id = e.id AND es.student_user_id = $1 \
+         LEFT JOIN exam_accommodations ea ON ea.exam_id = e.id AND ea.student_user_id = $1 \
+         WHERE e.exam_date < current_date \
+         ORDER BY e.exam_date DESC, e.starts_at DESC \
+         LIMIT 100",
+    )
+    .bind(access.user_id())
+    .fetch_all(access.db())
+    .await?;
+    Ok(Json(exams))
+}
+
+/// Generates a printable A4 Exam Admit Card / Hall Ticket PDF listing the
+/// student's identity and upcoming exam schedule with room and seat assignments.
+#[utoipa::path(
+    get,
+    path = "/v1/me/exams/admit-card",
+    tag = "exams",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Admit card PDF", content_type = "application/pdf"),
+        (status = 404, description = "Caller has no student record", body = ProblemDetails)
+    )
+)]
+async fn my_exam_admit_card(access: Access) -> Result<axum::response::Response, ApiError> {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    use printpdf::{
+        BuiltinFont, Mm, Op, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Point, Pt,
+        TextItem, TextMatrix,
+    };
+
+    let student: Option<(String, String)> = sqlx::query_as(
+        "SELECT u.display_name, st.student_id \
+         FROM students st \
+         JOIN users u ON u.id = st.user_id \
+         WHERE st.user_id = $1",
+    )
+    .bind(access.user_id())
+    .fetch_optional(access.db())
+    .await?;
+    let Some((student_name, student_id)) = student else {
+        return Err(ApiError::NotFound("Student record not found".into()));
+    };
+
+    let exams: Vec<MyExam> = sqlx::query_as(
+        "SELECT e.id, e.section_id, s.code AS section_code, c.code AS course_code, \
+         c.title AS course_title, e.title, \
+         to_char(e.exam_date, 'YYYY-MM-DD') AS exam_date, \
+         to_char(e.starts_at, 'HH24:MI') AS starts_at, \
+         to_char(e.ends_at, 'HH24:MI') AS ends_at, e.room, es.seat_number, \
+         coalesce(ea.extra_minutes, 0) AS extra_minutes, \
+         coalesce(ea.break_minutes, 0) AS break_minutes, \
+         to_char(e.ends_at + make_interval(mins => coalesce(ea.extra_minutes, 0)), 'HH24:MI') \
+             AS effective_ends_at \
+         FROM exams e \
+         JOIN sections s ON s.id = e.section_id \
+         JOIN course_offerings o ON o.id = s.offering_id \
+         JOIN courses c ON c.id = o.course_id \
+         JOIN enrollments en ON en.section_id = e.section_id \
+           AND en.student_user_id = $1 AND en.status = 'active' \
+         LEFT JOIN exam_seats es ON es.exam_id = e.id AND es.student_user_id = $1 \
+         LEFT JOIN exam_accommodations ea ON ea.exam_id = e.id AND ea.student_user_id = $1 \
+         WHERE e.exam_date >= current_date \
+         ORDER BY e.exam_date, e.starts_at",
+    )
+    .bind(access.user_id())
+    .fetch_all(access.db())
+    .await?;
+
+    let mut ops = vec![Op::StartTextSection];
+    let mut add_line = |x: f32, y: f32, font: BuiltinFont, size: f32, text: String| {
+        ops.push(Op::SetFont {
+            font: PdfFontHandle::Builtin(font),
+            size: Pt(size),
+        });
+        let pos = Point::new(Mm(x), Mm(y));
+        ops.push(Op::SetTextMatrix {
+            matrix: TextMatrix::Translate(pos.x, pos.y),
+        });
+        ops.push(Op::ShowText {
+            items: vec![TextItem::Text(text)],
+        });
+    };
+
+    let mut y: f32 = 275.0;
+    add_line(20.0, y, BuiltinFont::HelveticaBold, 18.0, "EXAM ADMIT CARD / HALL TICKET".to_owned());
+    y -= 10.0;
+    add_line(20.0, y, BuiltinFont::HelveticaBold, 11.0, format!("Student: {student_name}  ({student_id})"));
+    y -= 8.0;
+    add_line(
+        20.0,
+        y,
+        BuiltinFont::Helvetica,
+        9.5,
+        "Please bring this admit card and your student ID to every exam hall.".to_owned(),
+    );
+    y -= 12.0;
+
+    if exams.is_empty() {
+        add_line(20.0, y, BuiltinFont::Helvetica, 10.5, "No upcoming exams scheduled.".to_owned());
+    } else {
+        add_line(
+            20.0,
+            y,
+            BuiltinFont::HelveticaBold,
+            10.0,
+            "Date & Time | Course | Exam | Room | Seat".to_owned(),
+        );
+        y -= 7.0;
+        for exam in exams.iter().take(28) {
+            let room = exam.room.as_deref().unwrap_or("TBA");
+            let seat = exam.seat_number.as_deref().unwrap_or("TBA");
+            let acc = if exam.extra_minutes > 0 || exam.break_minutes > 0 {
+                format!(" (+{}m/+{}m brk)", exam.extra_minutes, exam.break_minutes)
+            } else {
+                String::new()
+            };
+            let line = format!(
+                "{} {}-{} | {} | {} | Rm {} | Seat {}{}",
+                exam.exam_date,
+                exam.starts_at,
+                exam.effective_ends_at,
+                exam.course_code,
+                exam.title,
+                room,
+                seat,
+                acc,
+            );
+            add_line(20.0, y, BuiltinFont::Helvetica, 9.0, line);
+            y -= 7.0;
+            if y < 20.0 {
+                break;
+            }
+        }
+    }
+
+    ops.push(Op::EndTextSection);
+    let mut doc = PdfDocument::new("Exam Admit Card");
+    let page = PdfPage::new(Mm(210.0), Mm(297.0), ops);
+    let doc = doc.with_pages(vec![page]);
+    let bytes = doc.save(&PdfSaveOptions::default(), &mut Vec::new());
+
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/pdf"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"exam-admit-card.pdf\"",
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+

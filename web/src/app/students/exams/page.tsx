@@ -1,14 +1,22 @@
 "use client";
 
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import Stack from "@mui/material/Stack";
-import Typography from "@mui/material/Typography";
+import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
+import Stack from "@mui/material/Stack";
+import Tab from "@mui/material/Tab";
+import Tabs from "@mui/material/Tabs";
+import Typography from "@mui/material/Typography";
+import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
-import { myExams } from "@/lib/api/exams";
+import { myExamAdmitCard, myExamHistory, myExams } from "@/lib/api/exams";
+import { ApiError } from "@/lib/api/http";
+import { triggerBlobDownload } from "@/lib/download";
 import type { MyExam } from "@/lib/api/types";
 
 const columns: DataTableColumn<MyExam>[] = [
@@ -40,34 +48,92 @@ const columns: DataTableColumn<MyExam>[] = [
 
 export default function StudentExamsPage() {
   const { accessToken } = useAuth();
+  const { showToast } = useToast();
+  const [tab, setTab] = useState<"upcoming" | "past">("upcoming");
+  const [downloading, setDownloading] = useState(false);
 
-  const examsQuery = useQuery({
+  const upcomingQuery = useQuery({
     queryKey: ["my-exams", accessToken],
     queryFn: () => myExams(clientApiOrigin(), accessToken as string),
     enabled: !!accessToken,
   });
 
+  const historyQuery = useQuery({
+    queryKey: ["my-exam-history", accessToken],
+    queryFn: () => myExamHistory(clientApiOrigin(), accessToken as string),
+    enabled: !!accessToken && tab === "past",
+  });
+
+  async function handleDownloadAdmitCard() {
+    if (!accessToken) return;
+    setDownloading(true);
+    try {
+      const blob = await myExamAdmitCard(clientApiOrigin(), accessToken);
+      triggerBlobDownload(blob, "exam-admit-card.pdf");
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : "Could not download admit card.",
+        "error",
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
     <Stack spacing={3}>
-      <Stack>
-        <Typography variant="h5" sx={{ fontWeight: 700 }}>
-          Exams
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          Upcoming exams across your active enrollments, soonest first.
-        </Typography>
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        spacing={2}
+        alignItems={{ sm: "center" }}
+        justifyContent="space-between"
+      >
+        <Stack>
+          <Typography variant="h5" sx={{ fontWeight: 700 }}>
+            Exams
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Upcoming exam schedule, room and seat assignments, admit card PDF, and past exams.
+          </Typography>
+        </Stack>
+        <Button
+          variant="contained"
+          size="small"
+          startIcon={<DownloadOutlinedIcon />}
+          disabled={downloading}
+          onClick={handleDownloadAdmitCard}
+        >
+          Download admit card (PDF)
+        </Button>
       </Stack>
 
       <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
-        <DataTable
-          columns={columns}
-          rows={examsQuery.data}
-          rowKey={(e) => e.id}
-          isLoading={examsQuery.isPending}
-          error={examsQuery.error as Error | null}
-          onRetry={() => examsQuery.refetch()}
-          emptyMessage="No upcoming exams scheduled."
-        />
+        <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
+          <Tab label={`Upcoming (${upcomingQuery.data?.length ?? 0})`} value="upcoming" />
+          <Tab label="Past exams" value="past" />
+        </Tabs>
+
+        {tab === "upcoming" ? (
+          <DataTable
+            columns={columns}
+            rows={upcomingQuery.data}
+            rowKey={(e) => e.id}
+            isLoading={upcomingQuery.isPending}
+            error={upcomingQuery.error as Error | null}
+            onRetry={() => upcomingQuery.refetch()}
+            emptyMessage="No upcoming exams scheduled."
+          />
+        ) : (
+          <DataTable
+            columns={columns}
+            rows={historyQuery.data}
+            rowKey={(e) => e.id}
+            isLoading={historyQuery.isPending}
+            error={historyQuery.error as Error | null}
+            onRetry={() => historyQuery.refetch()}
+            emptyMessage="No past exams recorded yet."
+          />
+        )}
       </GlassCard>
     </Stack>
   );
