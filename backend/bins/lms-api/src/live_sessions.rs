@@ -821,7 +821,7 @@ async fn get_recording(
 ) -> Result<Json<LiveSessionRecording>, ApiError> {
     let mut conn = access.db().acquire().await?;
     let session = fetch_session(&mut conn, id).await?;
-    if !can_view(&access, session.section_id).await? {
+    if !can_view(&access, &mut conn, session.section_id).await? {
         return Err(ApiError::Forbidden("You cannot view this section".into()));
     }
     let row: Option<RecordingRow> = sqlx::query_as(

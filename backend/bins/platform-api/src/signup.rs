@@ -774,7 +774,7 @@ mod tests {
     #[test]
     fn rejects_unsupported_locale() {
         let mut req = request();
-        req.organization.default_locale = "fr".into();
+        req.organization.default_locale = "xx".into();
         assert!(rejection(req).contains("default_locale"));
     }
 

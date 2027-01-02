@@ -109,7 +109,7 @@ pub struct CreateScormResponse {
     )
 )]
 async fn list_lti_tools(access: Access) -> Result<Json<Vec<LtiTool>>, ApiError> {
-    let is_admin = access.allows(keys::ORG_MANAGE, &Resource::org());
+    let is_admin = access.allows(keys::ORG_SETTINGS_MANAGE, &Resource::ORGANIZATION);
     let sql = if is_admin {
         "SELECT id, name, client_id, oidc_login_url, launch_url, jwks_url, deployment_id, enabled, \
                 to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at \
@@ -139,7 +139,7 @@ async fn create_lti_tool(
     access: Access,
     Json(body): Json<CreateLtiToolBody>,
 ) -> Result<(StatusCode, Json<LtiTool>), ApiError> {
-    access.require(keys::ORG_MANAGE, &Resource::org())?;
+    access.require(keys::ORG_SETTINGS_MANAGE, &Resource::ORGANIZATION)?;
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 120 {
         return Err(ApiError::Unprocessable("name must be 1–120 characters".into()));
@@ -212,7 +212,7 @@ async fn create_lti_tool(
     )
 )]
 async fn delete_lti_tool(access: Access, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    access.require(keys::ORG_MANAGE, &Resource::org())?;
+    access.require(keys::ORG_SETTINGS_MANAGE, &Resource::ORGANIZATION)?;
     let mut tx = access.db().begin().await?;
     let res = sqlx::query("DELETE FROM lti_tools WHERE id = $1")
         .bind(id)
@@ -317,7 +317,7 @@ async fn create_course_scorm(
     Path(course_id): Path<Uuid>,
     Json(body): Json<CreateScormBody>,
 ) -> Result<(StatusCode, Json<CreateScormResponse>), ApiError> {
-    access.require(keys::ORG_STRUCTURE_MANAGE, &Resource::org())?;
+    access.require(keys::ORG_STRUCTURE_MANAGE, &Resource::ORGANIZATION)?;
     let title = body.title.trim();
     if title.is_empty() || title.chars().count() > 200 {
         return Err(ApiError::Unprocessable("title must be 1–200 characters".into()));
@@ -421,7 +421,7 @@ async fn delete_course_scorm(
     access: Access,
     Path((course_id, package_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
-    access.require(keys::ORG_STRUCTURE_MANAGE, &Resource::org())?;
+    access.require(keys::ORG_STRUCTURE_MANAGE, &Resource::ORGANIZATION)?;
     let mut tx = access.db().begin().await?;
     let storage_key: Option<String> = sqlx::query_scalar(
         "DELETE FROM scorm_packages WHERE id = $1 AND course_id = $2 RETURNING storage_key",

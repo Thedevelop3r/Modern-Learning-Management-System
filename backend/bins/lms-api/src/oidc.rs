@@ -293,17 +293,17 @@ async fn start_oidc_login(tenant: Tenant) -> Result<Json<OidcStartResponse>, Api
     let http = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()
-        .map_err(|err| ApiError::Internal(err.to_string()))?;
+        .map_err(|err| ApiError::Internal(anyhow::anyhow!("{err}")))?;
     let doc: DiscoveryDocument = http
         .get(discovery_url(&issuer_url))
         .send()
         .await
-        .map_err(|err| ApiError::Internal(format!("OIDC discovery failed: {err}")))?
+        .map_err(|err| ApiError::Internal(anyhow::anyhow!("OIDC discovery failed: {err}")))?
         .error_for_status()
-        .map_err(|err| ApiError::Internal(format!("OIDC discovery HTTP error: {err}")))?
+        .map_err(|err| ApiError::Internal(anyhow::anyhow!("OIDC discovery HTTP error: {err}")))?
         .json()
         .await
-        .map_err(|err| ApiError::Internal(format!("invalid OIDC discovery JSON: {err}")))?;
+        .map_err(|err| ApiError::Internal(anyhow::anyhow!("invalid OIDC discovery JSON: {err}")))?;
 
     let state = random_urlsafe_token();
     let nonce = random_urlsafe_token();
@@ -382,12 +382,12 @@ async fn oidc_callback(
     let http = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()
-        .map_err(|err| ApiError::Internal(err.to_string()))?;
+        .map_err(|err| ApiError::Internal(anyhow::anyhow!("{err}")))?;
     let doc: DiscoveryDocument = http
         .get(discovery_url(&issuer_url))
         .send()
         .await
-        .map_err(|err| ApiError::Internal(format!("OIDC discovery failed: {err}")))?
+        .map_err(|err| ApiError::Internal(anyhow::anyhow!("OIDC discovery failed: {err}")))?
         .error_for_status()
         .map_err(|_| ApiError::Unauthorized)?
         .json()

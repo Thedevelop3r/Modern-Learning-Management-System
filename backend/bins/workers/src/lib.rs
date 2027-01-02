@@ -1286,7 +1286,7 @@ impl Worker {
         &self,
         pool: &PgPool,
         tenant_id: Uuid,
-        job: &Job,
+        job: &mlms_jobs::Job,
     ) -> anyhow::Result<()> {
         let session_id: Uuid = job
             .payload

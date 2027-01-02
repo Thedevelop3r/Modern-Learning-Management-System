@@ -4,11 +4,17 @@ export class ApiError extends Error {
   readonly status: number;
   readonly problem: ProblemDetails | undefined;
 
-  constructor(status: number, problem: ProblemDetails | undefined, message: string) {
-    super(message);
+  constructor(status: number, problem?: ProblemDetails | string, message?: string) {
+    const resolvedProblem = typeof problem === "string" ? undefined : problem;
+    const resolvedMessage =
+      message ??
+      (typeof problem === "string"
+        ? problem
+        : resolvedProblem?.detail ?? resolvedProblem?.title ?? `Request failed with status ${status}`);
+    super(resolvedMessage);
     this.name = "ApiError";
     this.status = status;
-    this.problem = problem;
+    this.problem = resolvedProblem;
   }
 }
 
@@ -75,6 +81,34 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const { data } = await apiRequestWithHeaders<T>(origin, path, init);
   return data;
+}
+
+/**
+ * Direct full-URL JSON request helper used by newer feature API modules.
+ */
+export async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (!headers.has("Accept")) headers.set("Accept", "application/json");
+  if (init.body !== undefined && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(url, {
+    ...init,
+    headers,
+    cache: "no-store",
+  });
+  if (response.status === 204) return undefined as T;
+  const text = await response.text();
+  const data = text ? JSON.parse(text) : undefined;
+  if (!response.ok) {
+    const problem = data as ProblemDetails | undefined;
+    throw new ApiError(
+      response.status,
+      problem,
+      problem?.detail ?? problem?.title ?? `Request failed with status ${response.status}`,
+    );
+  }
+  return data as T;
 }
 
 /**

@@ -83,7 +83,7 @@ async fn upload_my_avatar(
     let bucket = bucket_name(&state, &access);
     mlms_storage::ensure_bucket(&state.storage, &bucket)
         .await
-        .map_err(|err| ApiError::Internal(err.to_string()))?;
+        .map_err(|err| ApiError::Internal(anyhow::anyhow!("{err}")))?;
 
     let key = format!("avatars/{}.{ext}", access.user_id());
     state
@@ -95,7 +95,7 @@ async fn upload_my_avatar(
         .body(body.into())
         .send()
         .await
-        .map_err(|err| ApiError::Internal(format!("uploading avatar: {err}")))?;
+        .map_err(|err| ApiError::Internal(anyhow::anyhow!("uploading avatar: {err}")))?;
 
     let mut tx = access.db().begin().await?;
     sqlx::query(
@@ -219,7 +219,7 @@ async fn get_user_avatar(
         .body
         .collect()
         .await
-        .map_err(|err| ApiError::Internal(format!("reading avatar bytes: {err}")))?;
+        .map_err(|err| ApiError::Internal(anyhow::anyhow!("reading avatar bytes: {err}")))?;
 
     Ok((
         StatusCode::OK,

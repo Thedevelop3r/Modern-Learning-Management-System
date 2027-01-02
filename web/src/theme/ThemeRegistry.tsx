@@ -31,9 +31,7 @@ export default function ThemeRegistry({ children }: { children: React.ReactNode 
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
       // One-time sync from a persisted preference on mount (can't read
-      // localStorage during SSR render) — not the cascading-render case
-      // this rule otherwise catches.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
+      // localStorage during SSR render).
       if (saved === "dark" || saved === "light") setMode(saved);
     } catch {
       // localStorage can throw in a private window; dark-first stands.

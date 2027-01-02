@@ -68,7 +68,7 @@ pub struct TestMessagingChannelBody {
 async fn get_messaging_channels(
     access: Access,
 ) -> Result<Json<MessagingChannelSettings>, ApiError> {
-    access.require(keys::ORG_MANAGE, &Resource::org())?;
+    access.require(keys::ORG_SETTINGS_MANAGE, &Resource::ORGANIZATION)?;
     let row: MessagingChannelSettings = sqlx::query_as(
         "SELECT sms_enabled, twilio_account_sid, \
                 twilio_auth_token_sealed IS NOT NULL AS has_twilio_auth_token, \
@@ -98,7 +98,7 @@ async fn update_messaging_channels(
     access: Access,
     Json(body): Json<UpdateMessagingChannelsBody>,
 ) -> Result<Json<MessagingChannelSettings>, ApiError> {
-    access.require(keys::ORG_MANAGE, &Resource::org())?;
+    access.require(keys::ORG_SETTINGS_MANAGE, &Resource::ORGANIZATION)?;
 
     let sealed_twilio = body
         .twilio_auth_token
@@ -174,7 +174,7 @@ async fn test_messaging_channel(
     access: Access,
     Json(body): Json<TestMessagingChannelBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    access.require(keys::ORG_MANAGE, &Resource::org())?;
+    access.require(keys::ORG_SETTINGS_MANAGE, &Resource::ORGANIZATION)?;
     let to = body.to.trim();
     if to.is_empty() || to.len() > 32 {
         return Err(ApiError::Unprocessable(
