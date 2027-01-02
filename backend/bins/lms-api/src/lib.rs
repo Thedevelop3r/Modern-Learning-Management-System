@@ -52,6 +52,7 @@ pub mod notes;
 pub mod notifications;
 pub mod organization;
 pub mod pdf_labels;
+pub mod payments;
 pub mod pdf_text;
 pub mod portal;
 pub mod programs;
@@ -359,6 +360,7 @@ pub fn app(state: AppState, http: &HttpSettings) -> Router {
         .merge(report_cards::routes())
         .merge(promotion::routes())
         .merge(finance::routes())
+        .merge(payments::routes())
         .merge(notes::routes())
         .merge(leave_requests::routes())
         .merge(staff_attendance::routes())

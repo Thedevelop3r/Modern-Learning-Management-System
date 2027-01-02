@@ -142,3 +142,90 @@ export function updateFeeReminderSettings(
     body,
   });
 }
+
+export type PaymentProvider = "stripe" | "payfast" | "jazzcash" | "easypaisa" | "bank_transfer";
+
+export interface PaymentGatewayConfig {
+  provider: PaymentProvider;
+  enabled: boolean;
+  public_key: string | null;
+  has_secret_key: boolean;
+  has_webhook_secret: boolean;
+  currency: string;
+  bank_instructions: string | null;
+}
+
+export interface PaymentSubmission {
+  id: string;
+  invoice_id: string;
+  invoice_description: string;
+  invoice_amount: number;
+  student_name: string;
+  provider: PaymentProvider;
+  reference: string;
+  receipt_url: string | null;
+  note: string | null;
+  status: "pending" | "approved" | "rejected";
+  created_at: string;
+}
+
+export function listPaymentGateways(
+  origin: string,
+  accessToken: string,
+): Promise<PaymentGatewayConfig[]> {
+  return apiRequest<PaymentGatewayConfig[]>(origin, "/v1/finance/payment-gateways", {
+    accessToken,
+  });
+}
+
+export function upsertPaymentGateway(
+  origin: string,
+  accessToken: string,
+  provider: PaymentProvider,
+  body: {
+    enabled: boolean;
+    public_key?: string;
+    secret_key?: string;
+    webhook_secret?: string;
+    currency?: string;
+    bank_instructions?: string;
+  },
+): Promise<PaymentGatewayConfig> {
+  return apiRequest<PaymentGatewayConfig>(origin, `/v1/finance/payment-gateways/${provider}`, {
+    method: "PUT",
+    accessToken,
+    body,
+  });
+}
+
+export function listPaymentSubmissions(
+  origin: string,
+  accessToken: string,
+): Promise<PaymentSubmission[]> {
+  return apiRequest<PaymentSubmission[]>(origin, "/v1/finance/payment-submissions", {
+    accessToken,
+  });
+}
+
+export function approvePaymentSubmission(
+  origin: string,
+  accessToken: string,
+  id: string,
+): Promise<{ id: string; invoice_id: string; status: string }> {
+  return apiRequest(origin, `/v1/finance/payment-submissions/${id}/approve`, {
+    method: "POST",
+    accessToken,
+  });
+}
+
+export function rejectPaymentSubmission(
+  origin: string,
+  accessToken: string,
+  id: string,
+): Promise<{ id: string; status: string }> {
+  return apiRequest(origin, `/v1/finance/payment-submissions/${id}/reject`, {
+    method: "POST",
+    accessToken,
+  });
+}
+
