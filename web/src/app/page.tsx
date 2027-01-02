@@ -25,6 +25,7 @@ import { safeNextPath } from "@/lib/auth/safeNext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { myGuardianStudents } from "@/lib/api/guardian";
 import { clientApiOrigin, currentTenantSlug, setTenantSlug } from "@/lib/api/clientOrigin";
+import { getPublicOidcConfig, startOidcLogin, type PublicOidcConfig } from "@/lib/api/oidc";
 import { getSetupStatus } from "@/lib/api/setup";
 import { isStandaloneMode } from "@/lib/tenant";
 import { useClientValue } from "@/lib/useClientValue";
@@ -57,6 +58,8 @@ function LandingPageContent() {
   const [loginValue, setLoginValue] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [oidcConfig, setOidcConfig] = useState<PublicOidcConfig | null>(null);
+  const [ssoStarting, setSsoStarting] = useState(false);
 
   const standalone = isStandaloneMode();
   const submitting = status === "authenticating";
@@ -75,6 +78,48 @@ function LandingPageContent() {
       active = false;
     };
   }, [standalone, router]);
+
+  useEffect(() => {
+    const slug = organisation.trim().toLowerCase();
+    if (!standalone && !slug) {
+      setOidcConfig(null);
+      return;
+    }
+    if (!standalone && slug) {
+      setTenantSlug(slug);
+    }
+    let active = true;
+    getPublicOidcConfig(clientApiOrigin())
+      .then((cfg) => {
+        if (active) setOidcConfig(cfg.enabled ? cfg : null);
+      })
+      .catch(() => {
+        if (active) setOidcConfig(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [standalone, organisation]);
+
+  async function handleSsoLogin() {
+    setError(null);
+    if (!standalone) {
+      const slug = organisation.trim().toLowerCase();
+      if (!slug) {
+        setError("Enter your organisation's address.");
+        return;
+      }
+      setTenantSlug(slug);
+    }
+    setSsoStarting(true);
+    try {
+      const res = await startOidcLogin(clientApiOrigin());
+      window.location.assign(res.authorization_url);
+    } catch {
+      setError("Could not start SSO sign-in. Try password sign-in instead.");
+      setSsoStarting(false);
+    }
+  }
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -291,6 +336,21 @@ function LandingPageContent() {
                     >
                       {submitting ? <CircularProgress size={22} sx={{ color: "#fff" }} /> : "Continue"}
                     </Button>
+
+                    {oidcConfig?.enabled ? (
+                      <Button
+                        type="button"
+                        variant="outlined"
+                        size="large"
+                        fullWidth
+                        disabled={submitting || ssoStarting}
+                        onClick={handleSsoLogin}
+                      >
+                        {ssoStarting
+                          ? "Redirecting…"
+                          : `Sign in with ${oidcConfig.display_name || "SSO"}`}
+                      </Button>
+                    ) : null}
                   </Stack>
                 </Box>
 

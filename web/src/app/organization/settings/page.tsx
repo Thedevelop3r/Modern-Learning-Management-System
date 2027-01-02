@@ -18,6 +18,7 @@ import StarOutlinedIcon from "@mui/icons-material/StarOutlined";
 import DeleteOutlineOutlinedIcon from "@mui/icons-material/DeleteOutlineOutlined";
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
+import OidcSettingsSection from "@/components/settings/OidcSettingsSection";
 import StatusChip from "@/components/ui/StatusChip";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
@@ -415,13 +416,13 @@ export default function OrganizationSettingsPage() {
           Organization settings
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          Custom domains and your sending domain for account emails. Branding isn&apos;t wired
-          up on this frontend yet.
+          Custom domains, sending email domain, and identity provider integrations.
         </Typography>
       </Stack>
 
       <CustomDomainsSection />
       <MailDomainSection />
+      <OidcSettingsSection />
     </Stack>
   );
 }
