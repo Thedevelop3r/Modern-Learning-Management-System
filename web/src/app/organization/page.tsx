@@ -12,6 +12,7 @@ import StatTile from "@/components/ui/StatTile";
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
 import StatusChip from "@/components/ui/StatusChip";
+import OnboardingChecklist from "@/components/organization/OnboardingChecklist";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { clientApiOrigin, currentTenantSlug } from "@/lib/api/clientOrigin";
 import { myDashboard } from "@/lib/api/dashboard";
@@ -93,6 +94,13 @@ export default function OrganizationOverviewPage() {
           </Grid>
         ))}
       </Grid>
+
+      <OnboardingChecklist
+        activeStudents={org?.active_students ?? studentsQuery.data?.total ?? 0}
+        activeStaff={org?.active_staff ?? 0}
+        sections={org?.sections ?? 0}
+        dashboardLoading={loading}
+      />
 
       <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
         <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>
