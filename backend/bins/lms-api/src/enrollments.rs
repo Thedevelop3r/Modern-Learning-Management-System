@@ -38,6 +38,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_enrollment_requests))
         .routes(routes!(approve_enrollment_request))
         .routes(routes!(reject_enrollment_request))
+        .routes(routes!(available_sections))
 }
 
 #[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
@@ -719,6 +720,47 @@ async fn my_enrollment_requests(access: Access) -> Result<Json<Vec<EnrollmentReq
     .fetch_all(access.db())
     .await?;
     Ok(Json(requests))
+}
+
+#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+pub struct AvailableSection {
+    pub section_id: Uuid,
+    pub section_code: String,
+    pub course_id: Uuid,
+    pub course_code: String,
+    pub course_title: String,
+    pub term_name: String,
+    pub capacity: Option<i32>,
+    pub enrolled_count: i64,
+}
+
+/// Sections in the current academic year (or all terms when no current year is
+/// flagged) that a student can browse when requesting self-enrollment.
+#[utoipa::path(
+    get,
+    path = "/v1/me/available-sections",
+    tag = "enrolment",
+    security(("bearer" = [])),
+    responses((status = 200, description = "Available course sections", body = [AvailableSection]))
+)]
+async fn available_sections(access: Access) -> Result<Json<Vec<AvailableSection>>, ApiError> {
+    let rows: Vec<AvailableSection> = sqlx::query_as(
+        "SELECT s.id AS section_id, s.code AS section_code, \
+                c.id AS course_id, c.code AS course_code, c.title AS course_title, \
+                t.name AS term_name, s.capacity, \
+                (SELECT COUNT(*) FROM enrollments e \
+                 WHERE e.section_id = s.id AND e.status = 'active') AS enrolled_count \
+         FROM sections s \
+         JOIN course_offerings co ON co.id = s.offering_id \
+         JOIN courses c ON c.id = co.course_id \
+         JOIN terms t ON t.id = co.term_id \
+         JOIN academic_years ay ON ay.id = t.academic_year_id \
+         WHERE (ay.is_current = true OR NOT EXISTS (SELECT 1 FROM academic_years WHERE is_current = true)) \
+         ORDER BY c.code, s.code",
+    )
+    .fetch_all(access.db())
+    .await?;
+    Ok(Json(rows))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
