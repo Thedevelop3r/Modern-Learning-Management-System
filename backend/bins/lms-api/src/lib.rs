@@ -30,6 +30,7 @@ pub mod credentials;
 pub mod csv_import;
 pub mod custom_fields;
 pub mod dashboard;
+pub mod discussions;
 pub mod domains;
 pub mod enrollments;
 pub mod exams;
@@ -376,6 +377,7 @@ pub fn app(state: AppState, http: &HttpSettings) -> Router {
         .merge(system::routes())
         .merge(messaging_channels::routes())
         .merge(interoperability::routes())
+        .merge(discussions::routes())
         .merge(usage::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
