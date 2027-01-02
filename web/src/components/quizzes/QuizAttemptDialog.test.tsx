@@ -68,11 +68,11 @@ const activeAttempt: Attempt = {
         { id: "opt-a", text: "3" },
         { id: "opt-b", text: "4" },
       ],
-      selected_options: null,
       text_answer: null,
-      number_answer: null,
       correct: null,
       points_awarded: null,
+      has_file: false,
+      upload_url: null,
     },
   ],
 };

@@ -793,7 +793,7 @@ async fn rollover_academic_year(
     access: Access,
     Json(body): Json<AcademicYearRolloverBody>,
 ) -> Result<Json<AcademicYearRolloverResult>, ApiError> {
-    access.require(keys::ORG_STRUCTURE_MANAGE, &mlms_rbac::Resource::org())?;
+    access.require(keys::ORG_STRUCTURE_MANAGE, &mlms_rbac::Resource::ORGANIZATION)?;
     if body.source_year_id == body.target_year_id {
         return Err(ApiError::Unprocessable(
             "source_year_id and target_year_id must be different".into(),

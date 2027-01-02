@@ -120,7 +120,7 @@ pub struct PaymentSubmission {
     )
 )]
 async fn list_payment_gateways(access: Access) -> Result<Json<Vec<PaymentGatewayConfig>>, ApiError> {
-    access.require(keys::FINANCE_MANAGE, &Resource::org())?;
+    access.require(keys::FINANCE_MANAGE, &Resource::ORGANIZATION)?;
     let rows: Vec<PaymentGatewayConfig> = sqlx::query_as(
         "SELECT provider, enabled, public_key, \
                 secret_key_sealed IS NOT NULL AS has_secret_key, \
@@ -176,7 +176,7 @@ async fn upsert_payment_gateway(
     Path(provider): Path<String>,
     Json(body): Json<UpdatePaymentGatewayBody>,
 ) -> Result<Json<PaymentGatewayConfig>, ApiError> {
-    access.require(keys::FINANCE_MANAGE, &Resource::org())?;
+    access.require(keys::FINANCE_MANAGE, &Resource::ORGANIZATION)?;
     let provider = validate_provider(&provider)?;
     let currency = body
         .currency
@@ -276,7 +276,7 @@ async fn create_invoice_checkout(
     };
 
     let allowed = access.user_id() == student_user_id
-        || access.allows(keys::FINANCE_MANAGE, &Resource::org())
+        || access.allows(keys::FINANCE_MANAGE, &Resource::ORGANIZATION)
         || guardian_can_view(&mut *tx, access.user_id(), student_user_id).await?;
     if !allowed {
         return Err(ApiError::Forbidden(
@@ -381,7 +381,7 @@ async fn submit_invoice_receipt(
     };
 
     let allowed = access.user_id() == student_user_id
-        || access.allows(keys::FINANCE_MANAGE, &Resource::org())
+        || access.allows(keys::FINANCE_MANAGE, &Resource::ORGANIZATION)
         || guardian_can_view(&mut *tx, access.user_id(), student_user_id).await?;
     if !allowed {
         return Err(ApiError::Forbidden(
@@ -426,7 +426,7 @@ async fn submit_invoice_receipt(
 async fn list_payment_submissions(
     access: Access,
 ) -> Result<Json<Vec<PaymentSubmission>>, ApiError> {
-    access.require(keys::FINANCE_MANAGE, &Resource::org())?;
+    access.require(keys::FINANCE_MANAGE, &Resource::ORGANIZATION)?;
     let rows: Vec<PaymentSubmission> = sqlx::query_as(
         "SELECT ps.id, ps.invoice_id, i.description AS invoice_description, \
                 i.amount::float8 AS invoice_amount, \
@@ -460,7 +460,7 @@ async fn approve_payment_submission(
     access: Access,
     Path(submission_id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    access.require(keys::FINANCE_MANAGE, &Resource::org())?;
+    access.require(keys::FINANCE_MANAGE, &Resource::ORGANIZATION)?;
     let mut tx = access.db().begin().await?;
 
     let row: Option<(Uuid, String, String)> = sqlx::query_as(
@@ -520,7 +520,7 @@ async fn reject_payment_submission(
     access: Access,
     Path(submission_id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    access.require(keys::FINANCE_MANAGE, &Resource::org())?;
+    access.require(keys::FINANCE_MANAGE, &Resource::ORGANIZATION)?;
     let mut tx = access.db().begin().await?;
 
     let updated = sqlx::query(

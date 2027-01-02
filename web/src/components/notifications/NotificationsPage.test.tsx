@@ -52,7 +52,6 @@ describe("NotificationsPage", () => {
       items: [
         {
           id: "notif-1",
-          kind: "announcement",
           title: "Midterm schedule posted",
           body: "Check your calendar for exam rooms.",
           read: false,

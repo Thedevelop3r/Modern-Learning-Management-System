@@ -62,7 +62,6 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
       const saved = window.localStorage.getItem(STORAGE_KEY);
       if (saved && isUiLocale(saved)) {
         // One-time mount sync from persisted locale preference.
-        // eslint-disable-next-line react-hooks/set-state-in-effect
         setLocaleState(saved);
       }
     } catch {

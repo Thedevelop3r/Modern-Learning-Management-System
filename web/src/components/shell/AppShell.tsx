@@ -32,6 +32,14 @@ export default function AppShell({
   const status = isPlatform ? platformAuth.status : tenantAuth.status;
   const restore = isPlatform ? platformAuth.restore : tenantAuth.restore;
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const restoreFailed = useRef(false);
   useEffect(() => {
     if (status === "authenticated") {
@@ -39,19 +47,15 @@ export default function AppShell({
       return;
     }
     if (status !== "anonymous" || restoreFailed.current) return;
-    let cancelled = false;
     restore().then((ok) => {
       if (!ok) {
         restoreFailed.current = true;
-        if (!cancelled) {
+        if (mountedRef.current) {
           const loginPath = isPlatform ? "/platform-login" : "/";
           router.replace(`${loginPath}?next=${encodeURIComponent(pathname)}`);
         }
       }
     });
-    return () => {
-      cancelled = true;
-    };
   }, [status, restore, router, pathname, isPlatform]);
 
   return (

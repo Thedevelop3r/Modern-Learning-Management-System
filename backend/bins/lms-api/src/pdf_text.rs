@@ -476,7 +476,7 @@ mod tests {
         // joining ran, not just a character-by-character cmap lookup (which
         // would produce the *same* glyph ids either way).
         let word = "بركة";
-        let word_glyphs = shape_arabic_run(&fonts.regular.face, word);
+        let word_glyphs = shape_script_run(&fonts.regular.face, ShapedScript::Arabic, word);
         assert_eq!(word_glyphs.len(), word.chars().count());
         assert!(
             word_glyphs.iter().all(|g| g.gid != 0),
@@ -485,7 +485,7 @@ mod tests {
         let isolated_glyphs: Vec<u16> = word
             .chars()
             .map(|c| {
-                let g = shape_arabic_run(&fonts.regular.face, &c.to_string());
+                let g = shape_script_run(&fonts.regular.face, ShapedScript::Arabic, &c.to_string());
                 assert_eq!(g.len(), 1, "a single character must shape to one glyph");
                 g[0].gid
             })

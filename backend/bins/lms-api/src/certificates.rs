@@ -639,7 +639,7 @@ fn render_certificate_pdf(
     rendered_body: &str,
     stamp: &VerificationStamp<'_>,
 ) -> Result<Vec<u8>, ApiError> {
-    let doc = PdfDocument::new("Certificate");
+    let mut doc = PdfDocument::new("Certificate");
     let mut page = CertBuilder::new(PAGE_WIDTH_MM, PAGE_HEIGHT_MM, MARGIN_MM);
 
     let mut y = PAGE_HEIGHT_MM - MARGIN_MM - 8.0;
@@ -724,7 +724,7 @@ fn render_id_card_pdf(
     rendered_body: &str,
     stamp: &VerificationStamp<'_>,
 ) -> Result<Vec<u8>, ApiError> {
-    let doc = PdfDocument::new("ID Card");
+    let mut doc = PdfDocument::new("ID Card");
     let mut page = CertBuilder::new(ID_CARD_WIDTH_MM, ID_CARD_HEIGHT_MM, ID_CARD_MARGIN_MM);
 
     let mut y = ID_CARD_HEIGHT_MM - ID_CARD_MARGIN_MM - 4.0;
