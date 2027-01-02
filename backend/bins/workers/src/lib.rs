@@ -87,12 +87,14 @@ pub struct Worker {
     /// `LiveRole::Recorder` worker.
     room_tokens: mlms_live::RoomTokenKeys,
     signalling_url: String,
+    secrets: SecretBox,
 }
 
 impl Worker {
     pub fn from_settings(settings: &Settings) -> anyhow::Result<Self> {
         let control = mlms_db::connect_lazy(&settings.control_database)?;
         let secrets = SecretBox::from_hex(&settings.secrets.encryption_key)?;
+        let worker_secrets = SecretBox::from_hex(&settings.secrets.encryption_key)?;
         let registry = Arc::new(TenantRegistry::new(
             control.clone(),
             settings.platform_domain.clone(),
@@ -133,6 +135,7 @@ impl Worker {
             ffmpeg_path: settings.transcode.ffmpeg_path.clone(),
             room_tokens,
             signalling_url: settings.live.signalling_url.clone(),
+            secrets: worker_secrets,
         })
     }
 
@@ -901,6 +904,14 @@ impl Worker {
                     title: &subject,
                     body: &body,
                 },
+            )
+            .await;
+            mlms_notify::messaging::dispatch_to_user_phone(
+                &self.http,
+                pool,
+                &self.secrets,
+                recipient.user_id,
+                &body,
             )
             .await;
         }

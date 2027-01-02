@@ -20,6 +20,8 @@
 //! preference row means both channels are on, the default every user
 //! starts with.
 
+pub mod messaging;
+
 use mlms_core::new_id;
 use mlms_push::{Platform, PushMessage, PushOutcome, Pusher};
 use sqlx::PgPool;

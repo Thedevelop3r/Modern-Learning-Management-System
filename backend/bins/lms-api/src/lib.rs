@@ -49,6 +49,7 @@ pub mod mail_domains;
 pub mod mail_sender;
 pub mod meetings;
 pub mod notes;
+pub mod messaging_channels;
 pub mod notifications;
 pub mod organization;
 pub mod pdf_labels;
@@ -372,6 +373,7 @@ pub fn app(state: AppState, http: &HttpSettings) -> Router {
         .merge(webhooks::routes())
         .merge(oidc::routes())
         .merge(system::routes())
+        .merge(messaging_channels::routes())
         .merge(usage::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
