@@ -9,13 +9,18 @@ import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
+import IconButton from "@mui/material/IconButton";
 import LinearProgress from "@mui/material/LinearProgress";
 import Stack from "@mui/material/Stack";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
+import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import AssignmentOutlinedIcon from "@mui/icons-material/AssignmentOutlined";
+import BookmarkIcon from "@mui/icons-material/Bookmark";
+import BookmarkBorderIcon from "@mui/icons-material/BookmarkBorder";
+import EditNoteOutlinedIcon from "@mui/icons-material/EditNoteOutlined";
 import LaunchOutlinedIcon from "@mui/icons-material/LaunchOutlined";
 import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
 import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
@@ -23,6 +28,7 @@ import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
 import StudentAssignmentDialog from "@/components/assignments/StudentAssignmentDialog";
 import RecordingDialog from "@/components/live/RecordingDialog";
+import CourseDiscussionsTab from "@/components/courses/CourseDiscussionsTab";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
@@ -32,6 +38,7 @@ import { completeLesson, listContent } from "@/lib/api/content";
 import { myAssignments } from "@/lib/api/assignments";
 import { listLiveSessions } from "@/lib/api/liveSessions";
 import { launchLtiTool, listLtiTools, type LtiTool } from "@/lib/api/interoperability";
+import { listMySectionNotes, upsertMyLessonNote, type LessonNote } from "@/lib/api/discussions";
 import { formatAssignmentScore } from "@/lib/format";
 import type { LiveSession, MyAssignment } from "@/lib/api/types";
 
@@ -42,9 +49,13 @@ export default function StudentCourseWorkspacePage() {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
 
-  const [tab, setTab] = useState<"lessons" | "assignments" | "live" | "tools">("lessons");
+  const [tab, setTab] = useState<"lessons" | "assignments" | "live" | "discussions" | "tools">(
+    "lessons",
+  );
   const [selectedAssignment, setSelectedAssignment] = useState<MyAssignment | null>(null);
   const [recordingFor, setRecordingFor] = useState<LiveSession | null>(null);
+  const [editingNoteLessonId, setEditingNoteLessonId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
 
   const enrollmentsQuery = useQuery({
     queryKey: ["my-enrollments", accessToken],
@@ -58,6 +69,31 @@ export default function StudentCourseWorkspacePage() {
     queryKey: ["section-content", sectionId, accessToken],
     queryFn: () => listContent(clientApiOrigin(), accessToken as string, sectionId),
     enabled: !!accessToken && !!sectionId,
+  });
+
+  const notesQuery = useQuery({
+    queryKey: ["section-my-notes", sectionId, accessToken],
+    queryFn: () => listMySectionNotes(clientApiOrigin(), accessToken as string, sectionId),
+    enabled: !!accessToken && !!sectionId,
+  });
+
+  const notesByLesson = new Map<string, LessonNote>(
+    (notesQuery.data ?? []).map((n) => [n.lesson_id, n]),
+  );
+
+  const saveNoteMutation = useMutation({
+    mutationFn: (vars: { lessonId: string; note: string; bookmarked: boolean }) =>
+      upsertMyLessonNote(clientApiOrigin(), accessToken as string, vars.lessonId, {
+        note: vars.note,
+        bookmarked: vars.bookmarked,
+      }),
+    onSuccess: () => {
+      showToast("Saved.", "success");
+      queryClient.invalidateQueries({ queryKey: ["section-my-notes", sectionId] });
+    },
+    onError: (err) => {
+      showToast(err instanceof ApiError ? err.message : "Could not save note.", "error");
+    },
   });
 
   const assignmentsQuery = useQuery({
@@ -248,10 +284,17 @@ export default function StudentCourseWorkspacePage() {
       </GlassCard>
 
       <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
-        <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2.5 }}>
+        <Tabs
+          value={tab}
+          onChange={(_, v) => setTab(v)}
+          variant="scrollable"
+          scrollButtons="auto"
+          sx={{ mb: 2.5 }}
+        >
           <Tab label={`Lessons (${allLessons.length})`} value="lessons" />
           <Tab label={`Assignments (${sectionAssignments.length})`} value="assignments" />
           <Tab label={`Live & Recordings (${liveSessionsQuery.data?.length ?? 0})`} value="live" />
+          <Tab label="Q&A Forum" value="discussions" />
           <Tab label={`External Tools (${ltiToolsQuery.data?.length ?? 0})`} value="tools" />
         </Tabs>
 
@@ -272,49 +315,134 @@ export default function StudentCourseWorkspacePage() {
                     {mod.title}
                   </Typography>
                   <Stack spacing={1}>
-                    {mod.lessons.map((lesson) => (
-                      <Stack
-                        key={lesson.id}
-                        direction={{ xs: "column", sm: "row" }}
-                        spacing={1.5}
-                        alignItems={{ xs: "flex-start", sm: "center" }}
-                        justifyContent="space-between"
-                        sx={{
-                          p: 1.5,
-                          borderRadius: 1.5,
-                          border: "1px solid",
-                          borderColor: "divider",
-                        }}
-                      >
-                        <Stack direction="row" spacing={1} alignItems="center">
-                          <Checkbox
-                            size="small"
-                            checked={lesson.completed}
-                            disabled={lesson.completed || completeMutation.isPending}
-                            onChange={() => completeMutation.mutate(lesson.id)}
-                          />
-                          <Box>
-                            <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                              {lesson.title}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary">
-                              {lesson.kind}
-                              {lesson.file_name ? ` · ${lesson.file_name}` : ""}
-                              {lesson.completed ? " · Completed" : ""}
-                            </Typography>
-                            {lesson.body ? (
-                              <Typography
-                                variant="body2"
-                                color="text.secondary"
-                                sx={{ mt: 0.5, whiteSpace: "pre-line" }}
+                    {mod.lessons.map((lesson) => {
+                      const saved = notesByLesson.get(lesson.id);
+                      const isBookmarked = saved?.bookmarked ?? false;
+                      const isEditingNote = editingNoteLessonId === lesson.id;
+                      return (
+                        <Box
+                          key={lesson.id}
+                          sx={{
+                            p: 1.5,
+                            borderRadius: 1.5,
+                            border: "1px solid",
+                            borderColor: "divider",
+                          }}
+                        >
+                          <Stack
+                            direction={{ xs: "column", sm: "row" }}
+                            spacing={1.5}
+                            alignItems={{ xs: "flex-start", sm: "center" }}
+                            justifyContent="space-between"
+                          >
+                            <Stack direction="row" spacing={1} alignItems="flex-start">
+                              <Checkbox
+                                size="small"
+                                checked={lesson.completed}
+                                disabled={lesson.completed || completeMutation.isPending}
+                                onChange={() => completeMutation.mutate(lesson.id)}
+                              />
+                              <Box>
+                                <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                                  {lesson.title}
+                                </Typography>
+                                <Typography variant="caption" color="text.secondary">
+                                  {lesson.kind}
+                                  {lesson.file_name ? ` · ${lesson.file_name}` : ""}
+                                  {lesson.completed ? " · Completed" : ""}
+                                </Typography>
+                                {lesson.body ? (
+                                  <Typography
+                                    variant="body2"
+                                    color="text.secondary"
+                                    sx={{ mt: 0.5, whiteSpace: "pre-line" }}
+                                  >
+                                    {lesson.body}
+                                  </Typography>
+                                ) : null}
+                              </Box>
+                            </Stack>
+                            <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0 }}>
+                              <IconButton
+                                size="small"
+                                aria-label="Toggle bookmark"
+                                color={isBookmarked ? "primary" : "default"}
+                                onClick={() =>
+                                  saveNoteMutation.mutate({
+                                    lessonId: lesson.id,
+                                    note: saved?.note ?? "",
+                                    bookmarked: !isBookmarked,
+                                  })
+                                }
                               >
-                                {lesson.body}
-                              </Typography>
-                            ) : null}
-                          </Box>
-                        </Stack>
-                      </Stack>
-                    ))}
+                                {isBookmarked ? (
+                                  <BookmarkIcon fontSize="small" />
+                                ) : (
+                                  <BookmarkBorderIcon fontSize="small" />
+                                )}
+                              </IconButton>
+                              <Button
+                                size="small"
+                                variant="text"
+                                startIcon={<EditNoteOutlinedIcon fontSize="small" />}
+                                onClick={() => {
+                                  if (isEditingNote) {
+                                    setEditingNoteLessonId(null);
+                                  } else {
+                                    setEditingNoteLessonId(lesson.id);
+                                    setNoteDraft(saved?.note ?? "");
+                                  }
+                                }}
+                              >
+                                {saved?.note ? "Edit note" : "Add note"}
+                              </Button>
+                            </Stack>
+                          </Stack>
+
+                          {isEditingNote ? (
+                            <Stack spacing={1} sx={{ mt: 1.5, pl: 4 }}>
+                              <TextField
+                                size="small"
+                                multiline
+                                minRows={2}
+                                fullWidth
+                                placeholder="Write your personal study notes for this lesson…"
+                                value={noteDraft}
+                                onChange={(e) => setNoteDraft(e.target.value)}
+                              />
+                              <Stack direction="row" spacing={1} justifyContent="flex-end">
+                                <Button size="small" onClick={() => setEditingNoteLessonId(null)}>
+                                  Cancel
+                                </Button>
+                                <Button
+                                  size="small"
+                                  variant="contained"
+                                  disabled={saveNoteMutation.isPending}
+                                  onClick={() => {
+                                    saveNoteMutation.mutate({
+                                      lessonId: lesson.id,
+                                      note: noteDraft,
+                                      bookmarked: isBookmarked,
+                                    });
+                                    setEditingNoteLessonId(null);
+                                  }}
+                                >
+                                  Save note
+                                </Button>
+                              </Stack>
+                            </Stack>
+                          ) : saved?.note ? (
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              sx={{ display: "block", mt: 1, pl: 4, whiteSpace: "pre-line" }}
+                            >
+                              <strong>My note:</strong> {saved.note}
+                            </Typography>
+                          ) : null}
+                        </Box>
+                      );
+                    })}
                   </Stack>
                 </Box>
               ))}
@@ -340,6 +468,8 @@ export default function StudentCourseWorkspacePage() {
             onRetry={() => liveSessionsQuery.refetch()}
             emptyMessage="No live classes scheduled for this section."
           />
+        ) : tab === "discussions" ? (
+          <CourseDiscussionsTab sectionId={sectionId} />
         ) : (
           <DataTable
             columns={toolColumns}
