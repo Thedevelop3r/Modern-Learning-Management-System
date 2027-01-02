@@ -75,3 +75,11 @@ export function promoteLevel(
     searchParams: { term_id: termId },
   });
 }
+
+export function myPromotionHistory(
+  origin: string,
+  accessToken: string,
+): Promise<PromotionRecord[]> {
+  return apiRequest<PromotionRecord[]>(origin, "/v1/me/promotion-history", { accessToken });
+}
+
