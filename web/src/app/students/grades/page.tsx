@@ -10,13 +10,16 @@ import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
 import AssignmentOutlinedIcon from "@mui/icons-material/AssignmentOutlined";
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
+import StatusChip from "@/components/ui/StatusChip";
 import StudentAssignmentDialog from "@/components/assignments/StudentAssignmentDialog";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
 import { myAssignments } from "@/lib/api/assignments";
 import { myGpa, myTranscript } from "@/lib/api/gpa";
-import type { MyAssignment } from "@/lib/api/types";
+import { myReportCard } from "@/lib/api/reportCards";
+import { myPromotionHistory } from "@/lib/api/promotion";
+import type { MyAssignment, PromotionRecord } from "@/lib/api/types";
 import { formatAssignmentScore } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
 import { triggerBlobDownload } from "@/lib/download";
@@ -48,11 +51,28 @@ function GpaSummaryCard() {
     }
   }
 
+  async function downloadReportCard(termId: string, termName: string) {
+    if (!accessToken) return;
+    setDownloading(true);
+    try {
+      const blob = await myReportCard(clientApiOrigin(), accessToken, termId);
+      const safeName = termName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      triggerBlobDownload(blob, `report-card-${safeName || termId}.pdf`);
+    } catch (error) {
+      showToast(
+        error instanceof ApiError ? error.message : "Could not download the report card.",
+        "error",
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
     <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
         <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-          GPA
+          GPA &amp; official records
         </Typography>
         <Button
           size="small"
@@ -86,12 +106,57 @@ function GpaSummaryCard() {
                 key={term.term_id}
                 size="small"
                 variant="outlined"
-                label={`${term.term_name}: ${term.gpa.toFixed(2)}`}
+                icon={<DownloadOutlinedIcon fontSize="small" />}
+                label={`${term.term_name}: ${term.gpa.toFixed(2)} (Report card)`}
+                disabled={downloading}
+                onClick={() => downloadReportCard(term.term_id, term.term_name)}
               />
             ))}
           </Stack>
         </Stack>
       )}
+    </GlassCard>
+  );
+}
+
+function PromotionHistoryCard() {
+  const { accessToken } = useAuth();
+  const historyQuery = useQuery({
+    queryKey: ["my-promotion-history", accessToken],
+    queryFn: () => myPromotionHistory(clientApiOrigin(), accessToken as string),
+    enabled: !!accessToken,
+  });
+
+  const columns: DataTableColumn<PromotionRecord>[] = [
+    { key: "term", header: "Term", render: (r) => r.term_name },
+    {
+      key: "progression",
+      header: "Level progression",
+      render: (r) => `${r.from_level_name} → ${r.to_level_name ?? "Graduated"}`,
+    },
+    { key: "outcome", header: "Standing", render: (r) => <StatusChip status={r.outcome} /> },
+    {
+      key: "cgpa",
+      header: "CGPA at review",
+      align: "right",
+      render: (r) => r.cgpa_at_evaluation.toFixed(2),
+    },
+  ];
+
+  return (
+    <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
+      <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>
+        Academic progression &amp; promotion history
+      </Typography>
+      <DataTable
+        columns={columns}
+        rows={historyQuery.data}
+        rowKey={(r) => r.id}
+        isLoading={historyQuery.isPending}
+        error={historyQuery.error as Error | null}
+        onRetry={() => historyQuery.refetch()}
+        emptyMessage="No promotion evaluations recorded yet."
+      />
     </GlassCard>
   );
 }
@@ -197,6 +262,8 @@ export default function StudentGradesPage() {
           emptyMessage="No assignments match this filter."
         />
       </GlassCard>
+
+      <PromotionHistoryCard />
 
       {selectedAssignment ? (
         <StudentAssignmentDialog
