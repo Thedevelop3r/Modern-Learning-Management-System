@@ -34,6 +34,7 @@ import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
 import ChatBubbleOutlineOutlinedIcon from "@mui/icons-material/ChatBubbleOutlineOutlined";
 import FamilyRestroomOutlinedIcon from "@mui/icons-material/FamilyRestroomOutlined";
 import FlagOutlinedIcon from "@mui/icons-material/FlagOutlined";
+import AccountCircleOutlinedIcon from "@mui/icons-material/AccountCircleOutlined";
 
 export type PersonaKey = "provisioner" | "organization" | "students" | "staff" | "guardian";
 
@@ -121,6 +122,7 @@ export const personas: Record<PersonaKey, Persona> = {
       { label: "Mail", href: "/students/mail", icon: MailOutlineIcon },
       { label: "Messages", href: "/students/messages", icon: ChatBubbleOutlineOutlinedIcon },
       { label: "Notifications", href: "/students/notifications", icon: NotificationsOutlinedIcon },
+      { label: "Profile & Security", href: "/students/profile", icon: AccountCircleOutlinedIcon },
     ],
   },
   staff: {
