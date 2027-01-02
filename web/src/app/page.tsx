@@ -45,7 +45,7 @@ export default function LandingPage() {
 }
 
 function LandingPageContent() {
-  const { login, status } = useAuth();
+  const { login, completeTwoFactor, status } = useAuth();
   const { showToast } = useToast();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -57,6 +57,8 @@ function LandingPageContent() {
   const organisation = typedOrganisation ?? searchParams.get("tenant") ?? savedOrganisation;
   const [loginValue, setLoginValue] = useState("");
   const [password, setPassword] = useState("");
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState<string | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [oidcConfig, setOidcConfig] = useState<PublicOidcConfig | null>(null);
   const [ssoStarting, setSsoStarting] = useState(false);
@@ -121,9 +123,33 @@ function LandingPageContent() {
     }
   }
 
+  async function finishSignIn(me: { display_name: string; roles: string[] }, accessToken: string) {
+    showToast(`Welcome back, ${me.display_name}.`, "success");
+    let hasLinkedStudents = false;
+    if (personaForRoles(me.roles) === "students") {
+      hasLinkedStudents = await myGuardianStudents(clientApiOrigin(), accessToken)
+        .then((students) => students.length > 0)
+        .catch(() => false);
+    }
+    const persona = personas[personaForRoles(me.roles, hasLinkedStudents)];
+    router.refresh();
+    router.push(safeNextPath(searchParams.get("next"), persona.nav[0].href));
+  }
+
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
+    if (twoFactorChallenge) {
+      const result = await completeTwoFactor(twoFactorChallenge, twoFactorCode.trim());
+      if (result.kind === "error") {
+        setError(result.message);
+        return;
+      }
+      if (result.kind === "signed-in") {
+        await finishSignIn(result.me, result.accessToken);
+      }
+      return;
+    }
     if (!standalone) {
       const slug = organisation.trim().toLowerCase();
       if (!slug) {
@@ -138,24 +164,11 @@ function LandingPageContent() {
       return;
     }
     if (result.kind === "two-factor") {
-      setError("This account needs a two-factor code — not supported by this screen yet.");
+      setTwoFactorChallenge(result.challenge.challenge);
+      setTwoFactorCode("");
       return;
     }
-    showToast(`Welcome back, ${result.me.display_name}.`, "success");
-    // No staff role on the account yet — a student and a guardian both
-    // have none (see personaForRoles's own doc comment), so the tiebreak
-    // only costs this one extra call, and only for that ambiguous case.
-    let hasLinkedStudents = false;
-    if (personaForRoles(result.me.roles) === "students") {
-      hasLinkedStudents = await myGuardianStudents(clientApiOrigin(), result.accessToken)
-        .then((students) => students.length > 0)
-        .catch(() => false);
-    }
-    const persona = personas[personaForRoles(result.me.roles, hasLinkedStudents)];
-    // Drop anything the router cached while signed out (a redirect back
-    // here, say) before going to the signed-in page.
-    router.refresh();
-    router.push(safeNextPath(searchParams.get("next"), persona.nav[0].href));
+    await finishSignIn(result.me, result.accessToken);
   }
 
   return (
@@ -281,38 +294,58 @@ function LandingPageContent() {
 
                 <Box component="form" onSubmit={handleSubmit}>
                   <Stack spacing={2.5}>
-                    {!standalone ? (
-                      <TextField
-                        label="Organisation address"
-                        placeholder="your-school"
-                        size="small"
-                        fullWidth
-                        autoComplete="organization"
-                        value={organisation}
-                        onChange={(e) => setOrganisation(e.target.value)}
-                        disabled={submitting}
-                        helperText="The address chosen when your organisation signed up"
-                      />
-                    ) : null}
-                    <TextField
-                      label="Email or username"
-                      size="small"
-                      fullWidth
-                      autoComplete="username"
-                      value={loginValue}
-                      onChange={(e) => setLoginValue(e.target.value)}
-                      disabled={submitting}
-                    />
-                    <TextField
-                      label="Password"
-                      type="password"
-                      size="small"
-                      fullWidth
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      disabled={submitting}
-                    />
+                    {twoFactorChallenge ? (
+                      <>
+                        <Typography variant="body2" color="text.secondary">
+                          Enter the 6-digit code from your authenticator app or a recovery code.
+                        </Typography>
+                        <TextField
+                          label="Verification code"
+                          placeholder="123456"
+                          size="small"
+                          fullWidth
+                          autoFocus
+                          value={twoFactorCode}
+                          onChange={(e) => setTwoFactorCode(e.target.value)}
+                          disabled={submitting}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        {!standalone ? (
+                          <TextField
+                            label="Organisation address"
+                            placeholder="your-school"
+                            size="small"
+                            fullWidth
+                            autoComplete="organization"
+                            value={organisation}
+                            onChange={(e) => setOrganisation(e.target.value)}
+                            disabled={submitting}
+                            helperText="The address chosen when your organisation signed up"
+                          />
+                        ) : null}
+                        <TextField
+                          label="Email or username"
+                          size="small"
+                          fullWidth
+                          autoComplete="username"
+                          value={loginValue}
+                          onChange={(e) => setLoginValue(e.target.value)}
+                          disabled={submitting}
+                        />
+                        <TextField
+                          label="Password"
+                          type="password"
+                          size="small"
+                          fullWidth
+                          autoComplete="current-password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          disabled={submitting}
+                        />
+                      </>
+                    )}
 
                     {error ? (
                       <Typography variant="caption" color="error" sx={{ textAlign: "center" }}>
@@ -325,7 +358,10 @@ function LandingPageContent() {
                       size="large"
                       fullWidth
                       disabled={
-                        submitting || (!standalone && !organisation.trim()) || !loginValue || !password
+                        submitting ||
+                        (twoFactorChallenge
+                          ? twoFactorCode.trim().length < 6
+                          : (!standalone && !organisation.trim()) || !loginValue || !password)
                       }
                       endIcon={submitting ? undefined : <ArrowForwardIcon />}
                       sx={{
@@ -334,10 +370,31 @@ function LandingPageContent() {
                         "&:hover": { background: "linear-gradient(135deg, #5457d6, #1ec0d9)" },
                       }}
                     >
-                      {submitting ? <CircularProgress size={22} sx={{ color: "#fff" }} /> : "Continue"}
+                      {submitting ? (
+                        <CircularProgress size={22} sx={{ color: "#fff" }} />
+                      ) : twoFactorChallenge ? (
+                        "Verify & sign in"
+                      ) : (
+                        "Continue"
+                      )}
                     </Button>
 
-                    {oidcConfig?.enabled ? (
+                    {twoFactorChallenge ? (
+                      <Button
+                        type="button"
+                        variant="text"
+                        size="small"
+                        onClick={() => {
+                          setTwoFactorChallenge(null);
+                          setTwoFactorCode("");
+                          setError(null);
+                        }}
+                      >
+                        Back to password sign-in
+                      </Button>
+                    ) : null}
+
+                    {!twoFactorChallenge && oidcConfig?.enabled ? (
                       <Button
                         type="button"
                         variant="outlined"

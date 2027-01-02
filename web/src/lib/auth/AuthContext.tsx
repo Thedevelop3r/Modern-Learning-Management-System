@@ -17,6 +17,7 @@ type AuthContextValue = {
   accessToken: string | null;
   me: Me | null;
   login: (login: string, password: string) => Promise<LoginResult>;
+  completeTwoFactor: (challenge: string, code: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
   /**
    * Signs back in from the httpOnly refresh cookie after a full page load
@@ -97,9 +98,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return restoring.current;
   }, []);
 
+  const completeTwoFactor = useCallback(
+    async (challenge: string, code: string): Promise<LoginResult> => {
+      setStatus("authenticating");
+      try {
+        const response = await fetch("/api/auth/two-factor", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ challenge, code }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          setStatus("anonymous");
+          return { kind: "error", message: data.detail ?? "Verification failed." };
+        }
+        setAccessToken(data.accessToken);
+        setMe(data.me);
+        setStatus("authenticated");
+        return { kind: "signed-in", me: data.me, accessToken: data.accessToken };
+      } catch {
+        setStatus("anonymous");
+        return { kind: "error", message: "The backend is unreachable." };
+      }
+    },
+    [],
+  );
+
   const value = useMemo(
-    () => ({ status, accessToken, me, login, logout, restore }),
-    [status, accessToken, me, login, logout, restore],
+    () => ({ status, accessToken, me, login, completeTwoFactor, logout, restore }),
+    [status, accessToken, me, login, completeTwoFactor, logout, restore],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
