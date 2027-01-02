@@ -7,8 +7,10 @@ import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
+import AssignmentOutlinedIcon from "@mui/icons-material/AssignmentOutlined";
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
+import StudentAssignmentDialog from "@/components/assignments/StudentAssignmentDialog";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
@@ -18,13 +20,6 @@ import type { MyAssignment } from "@/lib/api/types";
 import { formatAssignmentScore } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
 import { triggerBlobDownload } from "@/lib/download";
-
-const columns: DataTableColumn<MyAssignment>[] = [
-  { key: "course", header: "Course", render: (a) => `${a.course_code} — ${a.course_title}` },
-  { key: "title", header: "Assignment", render: (a) => a.title },
-  { key: "due", header: "Due", render: (a) => a.due_at?.slice(0, 10) ?? "—" },
-  { key: "score", header: "Score", align: "right", render: formatAssignmentScore },
-];
 
 function GpaSummaryCard() {
   const { accessToken } = useAuth();
@@ -103,6 +98,10 @@ function GpaSummaryCard() {
 
 export default function StudentGradesPage() {
   const { accessToken } = useAuth();
+  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "submitted" | "graded">(
+    "all",
+  );
+  const [selectedAssignment, setSelectedAssignment] = useState<MyAssignment | null>(null);
 
   const assignmentsQuery = useQuery({
     queryKey: ["my-assignments", accessToken],
@@ -110,30 +109,101 @@ export default function StudentGradesPage() {
     enabled: !!accessToken,
   });
 
+  const filteredAssignments = (assignmentsQuery.data ?? []).filter((a) => {
+    if (statusFilter === "pending") return !a.submitted;
+    if (statusFilter === "submitted") return a.submitted && a.score === null;
+    if (statusFilter === "graded") return a.score !== null;
+    return true;
+  });
+
+  const columns: DataTableColumn<MyAssignment>[] = [
+    { key: "course", header: "Course", render: (a) => `${a.course_code} — ${a.course_title}` },
+    { key: "title", header: "Assignment", render: (a) => a.title },
+    { key: "due", header: "Due", render: (a) => a.due_at?.slice(0, 10) ?? "—" },
+    {
+      key: "status",
+      header: "Status",
+      render: (a) =>
+        a.score !== null ? (
+          <Chip size="small" color="success" label="Graded" />
+        ) : a.submitted ? (
+          <Chip size="small" color="info" label="Submitted" />
+        ) : (
+          <Chip size="small" variant="outlined" label="Pending" />
+        ),
+    },
+    { key: "score", header: "Score", align: "right", render: formatAssignmentScore },
+    {
+      key: "actions",
+      header: "",
+      align: "right",
+      render: (a) => (
+        <Button
+          size="small"
+          variant={a.submitted ? "text" : "outlined"}
+          startIcon={<AssignmentOutlinedIcon />}
+          onClick={() => setSelectedAssignment(a)}
+        >
+          {a.score !== null ? "Feedback" : a.submitted ? "View / Resubmit" : "Submit"}
+        </Button>
+      ),
+    },
+  ];
+
   return (
     <Stack spacing={3}>
       <Stack>
         <Typography variant="h5" sx={{ fontWeight: 700 }}>
-          Grades
+          Grades &amp; assignments
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          Published assignments across your active sections, by due date.
+          Track your GPA, submit assignments, and view instructor rubric feedback.
         </Typography>
       </Stack>
 
       <GpaSummaryCard />
 
       <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
+        <Stack
+          direction={{ xs: "column", sm: "row" }}
+          spacing={1.5}
+          alignItems={{ sm: "center" }}
+          justifyContent="space-between"
+          sx={{ mb: 2 }}
+        >
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+            Assignments
+          </Typography>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {(["all", "pending", "submitted", "graded"] as const).map((key) => (
+              <Chip
+                key={key}
+                size="small"
+                label={key[0].toUpperCase() + key.slice(1)}
+                color={statusFilter === key ? "primary" : "default"}
+                variant={statusFilter === key ? "filled" : "outlined"}
+                onClick={() => setStatusFilter(key)}
+              />
+            ))}
+          </Stack>
+        </Stack>
         <DataTable
           columns={columns}
-          rows={assignmentsQuery.data}
+          rows={assignmentsQuery.data ? filteredAssignments : undefined}
           rowKey={(a) => a.id}
           isLoading={assignmentsQuery.isPending}
           error={assignmentsQuery.error as Error | null}
           onRetry={() => assignmentsQuery.refetch()}
-          emptyMessage="No published assignments yet."
+          emptyMessage="No assignments match this filter."
         />
       </GlassCard>
+
+      {selectedAssignment ? (
+        <StudentAssignmentDialog
+          assignment={selectedAssignment}
+          onClose={() => setSelectedAssignment(null)}
+        />
+      ) : null}
     </Stack>
   );
 }
