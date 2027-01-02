@@ -17,6 +17,7 @@ import AddOutlinedIcon from "@mui/icons-material/AddOutlined";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
 import GlassCard from "@/components/ui/GlassCard";
+import FeeRemindersSection from "@/components/finance/FeeRemindersSection";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
 import StatusChip from "@/components/ui/StatusChip";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -520,6 +521,7 @@ export default function OrganizationFinancePage() {
       <FeeStructuresSection />
       <InvoicesSection />
       <DefaultersSection />
+      <FeeRemindersSection />
     </Stack>
   );
 }
