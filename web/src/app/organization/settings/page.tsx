@@ -18,6 +18,7 @@ import StarOutlinedIcon from "@mui/icons-material/StarOutlined";
 import DeleteOutlineOutlinedIcon from "@mui/icons-material/DeleteOutlineOutlined";
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
+import LtiToolsSection from "@/components/settings/LtiToolsSection";
 import MessagingChannelsSection from "@/components/settings/MessagingChannelsSection";
 import OidcSettingsSection from "@/components/settings/OidcSettingsSection";
 import RetentionAndExportSection from "@/components/settings/RetentionAndExportSection";
@@ -434,6 +435,7 @@ export default function OrganizationSettingsPage() {
       <TwoFactorSettingsSection />
       <RolesSettingsSection />
       <OidcSettingsSection />
+      <LtiToolsSection />
       <WebhooksSettingsSection />
     </Stack>
   );
