@@ -156,3 +156,48 @@ export function lookupIsbn(
   });
 }
 
+export interface LibraryReservation {
+  id: string;
+  item_id: string;
+  item_title: string;
+  status: "active" | "fulfilled" | "cancelled";
+  created_at: string;
+}
+
+export function myReservations(
+  origin: string,
+  accessToken: string,
+): Promise<LibraryReservation[]> {
+  return apiRequest<LibraryReservation[]>(origin, "/v1/me/library/reservations", { accessToken });
+}
+
+export function reserveItem(
+  origin: string,
+  accessToken: string,
+  itemId: string,
+): Promise<LibraryReservation> {
+  return apiRequest<LibraryReservation>(origin, `/v1/library/items/${itemId}/reserve`, {
+    method: "POST",
+    accessToken,
+  });
+}
+
+export function cancelReservation(
+  origin: string,
+  accessToken: string,
+  reservationId: string,
+): Promise<void> {
+  return apiRequest<void>(origin, `/v1/me/library/reservations/${reservationId}`, {
+    method: "DELETE",
+    accessToken,
+  });
+}
+
+export function renewMyLoan(origin: string, accessToken: string, loanId: string): Promise<Loan> {
+  return apiRequest<Loan>(origin, `/v1/me/library/loans/${loanId}/renew`, {
+    method: "POST",
+    accessToken,
+  });
+}
+
+

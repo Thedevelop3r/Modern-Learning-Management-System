@@ -1,38 +1,38 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import TextField from "@mui/material/TextField";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import OpenInNewOutlinedIcon from "@mui/icons-material/OpenInNewOutlined";
+import AutorenewOutlinedIcon from "@mui/icons-material/AutorenewOutlined";
+import BookmarkAddOutlinedIcon from "@mui/icons-material/BookmarkAddOutlined";
+import CancelOutlinedIcon from "@mui/icons-material/CancelOutlined";
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
+import StatusChip from "@/components/ui/StatusChip";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
-import { listItemsPage, myLoans } from "@/lib/api/library";
+import { ApiError } from "@/lib/api/http";
+import {
+  cancelReservation,
+  listItemsPage,
+  myLoans,
+  myReservations,
+  renewMyLoan,
+  reserveItem,
+  type LibraryReservation,
+} from "@/lib/api/library";
 import type { LibraryItem, Loan } from "@/lib/api/types";
-
-const loanColumns: DataTableColumn<Loan>[] = [
-  { key: "item", header: "Item", render: (l) => l.item_title },
-  { key: "issued", header: "Issued", render: (l) => l.issued_at.slice(0, 10) },
-  {
-    key: "due",
-    header: "Due",
-    render: (l) => (
-      <Stack direction="row" spacing={1} alignItems="center">
-        <span>{l.due_at}</span>
-        {l.overdue ? <Chip size="small" color="error" label="Overdue" /> : null}
-      </Stack>
-    ),
-  },
-  { key: "returned", header: "Returned", render: (l) => l.returned_at?.slice(0, 10) ?? "—" },
-];
 
 export default function StudentLibraryPage() {
   const { accessToken } = useAuth();
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
   const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
@@ -40,6 +40,12 @@ export default function StudentLibraryPage() {
   const loansQuery = useQuery({
     queryKey: ["my-library-loans", accessToken],
     queryFn: () => myLoans(clientApiOrigin(), accessToken as string),
+    enabled: !!accessToken,
+  });
+
+  const reservationsQuery = useQuery({
+    queryKey: ["my-library-reservations", accessToken],
+    queryFn: () => myReservations(clientApiOrigin(), accessToken as string),
     enabled: !!accessToken,
   });
 
@@ -53,6 +59,100 @@ export default function StudentLibraryPage() {
       }),
     enabled: !!accessToken,
   });
+
+  const renewMutation = useMutation({
+    mutationFn: (loanId: string) => renewMyLoan(clientApiOrigin(), accessToken as string, loanId),
+    onSuccess: (loan) => {
+      showToast(`Loan renewed — new due date is ${loan.due_at}.`, "success");
+      queryClient.invalidateQueries({ queryKey: ["my-library-loans"] });
+    },
+    onError: (err) => {
+      showToast(err instanceof ApiError ? err.message : "Could not renew this loan.", "error");
+    },
+  });
+
+  const reserveMutation = useMutation({
+    mutationFn: (itemId: string) => reserveItem(clientApiOrigin(), accessToken as string, itemId),
+    onSuccess: (res) => {
+      showToast(`Reservation placed for "${res.item_title}".`, "success");
+      queryClient.invalidateQueries({ queryKey: ["my-library-reservations"] });
+    },
+    onError: (err) => {
+      showToast(err instanceof ApiError ? err.message : "Could not reserve this book.", "error");
+    },
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: (reservationId: string) =>
+      cancelReservation(clientApiOrigin(), accessToken as string, reservationId),
+    onSuccess: () => {
+      showToast("Reservation cancelled.", "info");
+      queryClient.invalidateQueries({ queryKey: ["my-library-reservations"] });
+    },
+    onError: (err) => {
+      showToast(err instanceof ApiError ? err.message : "Could not cancel reservation.", "error");
+    },
+  });
+
+  const activeReservedItemIds = new Set(
+    (reservationsQuery.data ?? []).filter((r) => r.status === "active").map((r) => r.item_id),
+  );
+
+  const loanColumns: DataTableColumn<Loan>[] = [
+    { key: "item", header: "Item", render: (l) => l.item_title },
+    { key: "issued", header: "Issued", render: (l) => l.issued_at.slice(0, 10) },
+    {
+      key: "due",
+      header: "Due",
+      render: (l) => (
+        <Stack direction="row" spacing={1} alignItems="center">
+          <span>{l.due_at}</span>
+          {l.overdue ? <Chip size="small" color="error" label="Overdue" /> : null}
+        </Stack>
+      ),
+    },
+    { key: "returned", header: "Returned", render: (l) => l.returned_at?.slice(0, 10) ?? "—" },
+    {
+      key: "actions",
+      header: "",
+      align: "right",
+      render: (l) =>
+        !l.returned_at && !l.overdue ? (
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<AutorenewOutlinedIcon />}
+            disabled={renewMutation.isPending}
+            onClick={() => renewMutation.mutate(l.id)}
+          >
+            Renew (+7d)
+          </Button>
+        ) : null,
+    },
+  ];
+
+  const reservationColumns: DataTableColumn<LibraryReservation>[] = [
+    { key: "item", header: "Book", render: (r) => r.item_title },
+    { key: "placed", header: "Placed", render: (r) => r.created_at.slice(0, 10) },
+    { key: "status", header: "Status", render: (r) => <StatusChip status={r.status} /> },
+    {
+      key: "actions",
+      header: "",
+      align: "right",
+      render: (r) =>
+        r.status === "active" ? (
+          <Button
+            size="small"
+            color="error"
+            startIcon={<CancelOutlinedIcon />}
+            disabled={cancelMutation.isPending}
+            onClick={() => cancelMutation.mutate(r.id)}
+          >
+            Cancel
+          </Button>
+        ) : null,
+    },
+  ];
 
   const catalogueColumns: DataTableColumn<LibraryItem>[] = [
     { key: "title", header: "Title", render: (i) => i.title },
@@ -77,6 +177,27 @@ export default function StudentLibraryPage() {
           "—"
         ),
     },
+    {
+      key: "reserve",
+      header: "",
+      align: "right",
+      render: (i) =>
+        i.kind === "book" && i.available_copies === 0 ? (
+          activeReservedItemIds.has(i.id) ? (
+            <Chip size="small" color="info" variant="outlined" label="Reserved" />
+          ) : (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<BookmarkAddOutlinedIcon />}
+              disabled={reserveMutation.isPending}
+              onClick={() => reserveMutation.mutate(i.id)}
+            >
+              Reserve
+            </Button>
+          )
+        ) : null,
+    },
   ];
 
   return (
@@ -86,7 +207,7 @@ export default function StudentLibraryPage() {
           Library
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          Your current and past loans, and the school&apos;s catalogue.
+          Renew active loans, reserve checked-out books, and browse the school&apos;s catalogue.
         </Typography>
       </Stack>
 
@@ -106,6 +227,21 @@ export default function StudentLibraryPage() {
       </GlassCard>
 
       <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>
+          My reservations
+        </Typography>
+        <DataTable
+          columns={reservationColumns}
+          rows={reservationsQuery.data}
+          rowKey={(r) => r.id}
+          isLoading={reservationsQuery.isPending}
+          error={reservationsQuery.error as Error | null}
+          onRetry={() => reservationsQuery.refetch()}
+          emptyMessage="You have no book reservations."
+        />
+      </GlassCard>
+
+      <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
         <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
           <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
             Catalogue
@@ -118,7 +254,6 @@ export default function StudentLibraryPage() {
               setQ(e.target.value);
               setPage(0);
             }}
-            sx={{ width: 240 }}
           />
         </Stack>
         <DataTable
@@ -126,12 +261,10 @@ export default function StudentLibraryPage() {
           rows={itemsQuery.data?.items}
           rowKey={(i) => i.id}
           isLoading={itemsQuery.isPending}
-          isFetching={itemsQuery.isFetching && !itemsQuery.isPending}
           error={itemsQuery.error as Error | null}
           onRetry={() => itemsQuery.refetch()}
-          emptyMessage="No catalogue items match this search."
+          emptyMessage="No matching items."
           pagination={{
-            mode: "offset",
             page,
             pageSize,
             total: itemsQuery.data?.total ?? 0,
