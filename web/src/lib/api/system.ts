@@ -29,3 +29,51 @@ export function sendTestEmail(
     body: JSON.stringify({ to }),
   });
 }
+
+export interface RetentionSettings {
+  recordings_days: number;
+  chat_messages_days: number;
+  audit_log_days: number;
+}
+
+export function getRetentionSettings(
+  apiOrigin: string,
+  accessToken: string,
+): Promise<RetentionSettings> {
+  return requestJson<RetentionSettings>(`${apiOrigin}/v1/system/retention`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function updateRetentionSettings(
+  apiOrigin: string,
+  accessToken: string,
+  body: RetentionSettings,
+): Promise<RetentionSettings> {
+  return requestJson<RetentionSettings>(`${apiOrigin}/v1/system/retention`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function downloadOrganizationExport(
+  apiOrigin: string,
+  accessToken: string,
+): Promise<void> {
+  const response = await fetch(`${apiOrigin}/v1/system/export`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!response.ok) {
+    throw new Error("Could not export organisation data.");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "organization-export.json";
+  a.click();
+  URL.revokeObjectURL(url);
+}
