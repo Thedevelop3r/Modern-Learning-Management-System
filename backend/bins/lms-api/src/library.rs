@@ -34,6 +34,10 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(my_loans))
         .routes(routes!(get_fine_settings, update_fine_settings))
         .routes(routes!(lookup_isbn))
+        .routes(routes!(my_reservations))
+        .routes(routes!(reserve_item))
+        .routes(routes!(cancel_reservation))
+        .routes(routes!(renew_my_loan))
 }
 
 fn require_manage(access: &Access) -> Result<(), ApiError> {
@@ -821,6 +825,192 @@ async fn lookup_isbn(
         title: title.to_owned(),
         author,
     }))
+}
+
+#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+pub struct LibraryReservation {
+    pub id: Uuid,
+    pub item_id: Uuid,
+    pub item_title: String,
+    pub status: String,
+    pub created_at: String,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/me/library/reservations",
+    tag = "library",
+    security(("bearer" = [])),
+    responses((status = 200, description = "Student's library book reservations", body = [LibraryReservation]))
+)]
+async fn my_reservations(access: Access) -> Result<Json<Vec<LibraryReservation>>, ApiError> {
+    let rows: Vec<LibraryReservation> = sqlx::query_as(
+        "SELECT r.id, r.item_id, i.title AS item_title, r.status, \
+                to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at \
+         FROM library_reservations r \
+         JOIN library_items i ON i.id = r.item_id \
+         WHERE r.student_user_id = $1 \
+         ORDER BY r.created_at DESC \
+         LIMIT 50",
+    )
+    .bind(access.user_id())
+    .fetch_all(access.db())
+    .await?;
+    Ok(Json(rows))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/library/items/{id}/reserve",
+    tag = "library",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Library item id")),
+    responses(
+        (status = 201, description = "Reservation placed", body = LibraryReservation),
+        (status = 404, description = "No such item", body = ProblemDetails),
+        (status = 409, description = "Already reserved", body = ProblemDetails),
+        (status = 422, description = "Only physical books can be reserved", body = ProblemDetails)
+    )
+)]
+async fn reserve_item(
+    access: Access,
+    Path(item_id): Path<Uuid>,
+) -> Result<(StatusCode, Json<LibraryReservation>), ApiError> {
+    let mut tx = access.db().begin().await?;
+    let item = fetch_item(&mut tx, item_id).await?;
+    if item.kind != "book" {
+        return Err(ApiError::Unprocessable(
+            "Only physical books can be reserved".into(),
+        ));
+    }
+    let id = new_id();
+    sqlx::query(
+        "INSERT INTO library_reservations (id, item_id, student_user_id, status) \
+         VALUES ($1, $2, $3, 'active')",
+    )
+    .bind(id)
+    .bind(item_id)
+    .bind(access.user_id())
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| match &err {
+        sqlx::Error::Database(db) if db.is_unique_violation() => {
+            ApiError::Conflict("You already have an active reservation for this book".into())
+        }
+        _ => err.into(),
+    })?;
+
+    let row: LibraryReservation = sqlx::query_as(
+        "SELECT r.id, r.item_id, i.title AS item_title, r.status, \
+                to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at \
+         FROM library_reservations r \
+         JOIN library_items i ON i.id = r.item_id \
+         WHERE r.id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/v1/me/library/reservations/{id}",
+    tag = "library",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Reservation id")),
+    responses(
+        (status = 204, description = "Reservation cancelled"),
+        (status = 404, description = "Active reservation not found", body = ProblemDetails)
+    )
+)]
+async fn cancel_reservation(
+    access: Access,
+    Path(reservation_id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let res = sqlx::query(
+        "UPDATE library_reservations SET status = 'cancelled' \
+         WHERE id = $1 AND student_user_id = $2 AND status = 'active'",
+    )
+    .bind(reservation_id)
+    .bind(access.user_id())
+    .execute(access.db())
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(ApiError::NotFound("Active reservation not found".into()));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/me/library/loans/{id}/renew",
+    tag = "library",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Loan id")),
+    responses(
+        (status = 200, description = "Loan due date extended by 7 days", body = Loan),
+        (status = 404, description = "Open loan not found", body = ProblemDetails),
+        (status = 409, description = "Loan cannot be renewed (overdue, max renewals reached, or reserved by another student)", body = ProblemDetails)
+    )
+)]
+async fn renew_my_loan(access: Access, Path(loan_id): Path<Uuid>) -> Result<Json<Loan>, ApiError> {
+    const MAX_RENEWALS: i32 = 2;
+    let mut tx = access.db().begin().await?;
+    let info: Option<(Uuid, i32, bool)> = sqlx::query_as(
+        "SELECT item_id, renewals_count, (due_at < CURRENT_DATE) AS is_overdue \
+         FROM library_loans \
+         WHERE id = $1 AND student_user_id = $2 AND returned_at IS NULL",
+    )
+    .bind(loan_id)
+    .bind(access.user_id())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((item_id, renewals_count, is_overdue)) = info else {
+        return Err(ApiError::NotFound("Open loan not found".into()));
+    };
+    if is_overdue {
+        return Err(ApiError::Conflict(
+            "Overdue loans cannot be renewed online; please return the book to the library".into(),
+        ));
+    }
+    if renewals_count >= MAX_RENEWALS {
+        return Err(ApiError::Conflict(
+            "Maximum number of renewals (2) reached for this loan".into(),
+        ));
+    }
+    let has_other_hold: bool = sqlx::query_scalar(
+        "SELECT EXISTS ( \
+            SELECT 1 FROM library_reservations \
+            WHERE item_id = $1 AND status = 'active' AND student_user_id <> $2 \
+         )",
+    )
+    .bind(item_id)
+    .bind(access.user_id())
+    .fetch_one(&mut *tx)
+    .await?;
+    if has_other_hold {
+        return Err(ApiError::Conflict(
+            "Another student has reserved this book, so it cannot be renewed".into(),
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE library_loans \
+         SET due_at = due_at + 7, renewals_count = renewals_count + 1 \
+         WHERE id = $1",
+    )
+    .bind(loan_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let loan: Loan = sqlx::query_as(loan_select!("WHERE l.id = $1"))
+        .bind(loan_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(loan))
 }
 
 #[cfg(test)]
