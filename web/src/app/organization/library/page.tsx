@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
@@ -10,18 +10,31 @@ import Dialog from "@mui/material/Dialog";
 import DialogTitle from "@mui/material/DialogTitle";
 import DialogContent from "@mui/material/DialogContent";
 import DialogActions from "@mui/material/DialogActions";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import MenuItem from "@mui/material/MenuItem";
 import Chip from "@mui/material/Chip";
 import AddOutlinedIcon from "@mui/icons-material/AddOutlined";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import AssignmentReturnOutlinedIcon from "@mui/icons-material/AssignmentReturnOutlined";
+import SearchOutlinedIcon from "@mui/icons-material/SearchOutlined";
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
-import { createItem, deleteItem, issueItem, listItemsPage, listLoansPage, returnLoan } from "@/lib/api/library";
+import {
+  createItem,
+  deleteItem,
+  getLibraryFineSettings,
+  issueItem,
+  listItemsPage,
+  listLoansPage,
+  lookupIsbn,
+  returnLoan,
+  updateLibraryFineSettings,
+} from "@/lib/api/library";
 import { listStudents } from "@/lib/api/students";
 import { ApiError } from "@/lib/api/http";
 import type { LibraryItem, LibraryItemKind, Loan } from "@/lib/api/types";
@@ -259,13 +272,46 @@ function CatalogueSection() {
               fullWidth
               size="small"
             />
-            <TextField
-              label="ISBN"
-              value={form.isbn}
-              onChange={(e) => setForm((f) => ({ ...f, isbn: e.target.value }))}
-              fullWidth
-              size="small"
-            />
+            <Stack direction="row" spacing={1} alignItems="center">
+              <TextField
+                label="ISBN"
+                value={form.isbn}
+                onChange={(e) => setForm((f) => ({ ...f, isbn: e.target.value }))}
+                fullWidth
+                size="small"
+                placeholder="978-0132350884"
+              />
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<SearchOutlinedIcon />}
+                disabled={!form.isbn.trim() || !accessToken}
+                onClick={async () => {
+                  try {
+                    const meta = await lookupIsbn(
+                      clientApiOrigin(),
+                      accessToken as string,
+                      form.isbn.trim(),
+                    );
+                    setForm((f) => ({
+                      ...f,
+                      isbn: meta.isbn,
+                      title: meta.title || f.title,
+                      author: meta.author ?? f.author,
+                    }));
+                    showToast("Book metadata filled from ISBN.", "success");
+                  } catch (err) {
+                    showToast(
+                      err instanceof ApiError ? err.message : "Could not look up that ISBN.",
+                      "error",
+                    );
+                  }
+                }}
+                sx={{ flexShrink: 0 }}
+              >
+                Lookup
+              </Button>
+            </Stack>
             <TextField
               select
               label="Kind"
@@ -428,6 +474,96 @@ function LoansSection() {
   );
 }
 
+function FineSettingsSection() {
+  const { accessToken } = useAuth();
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
+
+  const [dailyFineDollars, setDailyFineDollars] = useState("1.00");
+  const [graceDays, setGraceDays] = useState("0");
+  const [autoInvoice, setAutoInvoice] = useState(true);
+
+  const settingsQuery = useQuery({
+    queryKey: ["library-fine-settings", accessToken],
+    queryFn: () => getLibraryFineSettings(clientApiOrigin(), accessToken as string),
+    enabled: !!accessToken,
+  });
+
+  useEffect(() => {
+    if (!settingsQuery.data) return;
+    setDailyFineDollars((settingsQuery.data.daily_fine_cents / 100).toFixed(2));
+    setGraceDays(String(settingsQuery.data.grace_days));
+    setAutoInvoice(settingsQuery.data.auto_invoice_on_return);
+  }, [settingsQuery.data]);
+
+  const saveMutation = useMutation({
+    mutationFn: () =>
+      updateLibraryFineSettings(clientApiOrigin(), accessToken as string, {
+        daily_fine_cents: Math.max(0, Math.round(Number(dailyFineDollars || "0") * 100)),
+        grace_days: Math.max(0, parseInt(graceDays || "0", 10)),
+        auto_invoice_on_return: autoInvoice,
+      }),
+    onSuccess: () => {
+      showToast("Library fine settings saved.", "success");
+      queryClient.invalidateQueries({ queryKey: ["library-fine-settings"] });
+    },
+    onError: (err) => {
+      showToast(err instanceof ApiError ? err.message : "Could not save fine settings.", "error");
+    },
+  });
+
+  return (
+    <GlassCard sx={{ p: { xs: 2, md: 3 } }}>
+      <Stack spacing={2}>
+        <Stack>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+            Overdue fine settings
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Automatically generate a finance invoice when an overdue book is returned past its grace
+            period.
+          </Typography>
+        </Stack>
+        <FormControlLabel
+          control={
+            <Switch checked={autoInvoice} onChange={(e) => setAutoInvoice(e.target.checked)} />
+          }
+          label="Automatically generate finance invoice on overdue return"
+        />
+        <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+          <TextField
+            label="Daily fine amount"
+            type="number"
+            inputProps={{ step: "0.25", min: "0" }}
+            size="small"
+            fullWidth
+            value={dailyFineDollars}
+            onChange={(e) => setDailyFineDollars(e.target.value)}
+          />
+          <TextField
+            label="Grace period (days)"
+            type="number"
+            inputProps={{ min: "0", max: "60" }}
+            size="small"
+            fullWidth
+            value={graceDays}
+            onChange={(e) => setGraceDays(e.target.value)}
+          />
+        </Stack>
+        <Stack direction="row" justifyContent="flex-end">
+          <Button
+            variant="contained"
+            disabled={saveMutation.isPending}
+            onClick={() => saveMutation.mutate()}
+          >
+            Save fine settings
+          </Button>
+        </Stack>
+      </Stack>
+    </GlassCard>
+  );
+}
+
 export default function OrganizationLibraryPage() {
   return (
     <Stack spacing={3}>
@@ -436,12 +572,14 @@ export default function OrganizationLibraryPage() {
           Library
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          The catalogue of books and digital resources, and who currently has what on loan.
+          The catalogue of books and digital resources, ISBN lookup, loans, and automated overdue
+          fine invoicing.
         </Typography>
       </Stack>
 
       <CatalogueSection />
       <LoansSection />
+      <FineSettingsSection />
     </Stack>
   );
 }
