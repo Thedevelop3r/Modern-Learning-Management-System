@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+futures-util.workspace = true
 hmac.workspace = true
 mlms-config.workspace = true
 mlms-core.workspace = true
@@ -17,6 +18,7 @@ mlms-fakemail.workspace = true
 mlms-lmsmail.workspace = true
 mlms-http-common.workspace = true
 mlms-jobs.workspace = true
+mlms-live.workspace = true
 mlms-mail.workspace = true
 mlms-notify.workspace = true
 mlms-push.workspace = true
@@ -29,7 +31,9 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
+str0m.workspace = true
 tokio.workspace = true
+tokio-tungstenite.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
