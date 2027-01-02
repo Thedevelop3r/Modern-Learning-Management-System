@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
@@ -163,6 +164,14 @@ export default function StudentEnrollmentsPage() {
       align: "right",
       render: (e) => (
         <Stack direction="row" spacing={0.5} justifyContent="flex-end">
+          <Button
+            component={Link}
+            href={`/students/courses/${e.section_id}`}
+            size="small"
+            variant="outlined"
+          >
+            Open course
+          </Button>
           <IconButton size="small" aria-label="View lessons" onClick={() => setLessonsFor(e)}>
             <MenuBookOutlinedIcon fontSize="small" />
           </IconButton>
