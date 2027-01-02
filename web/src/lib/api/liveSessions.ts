@@ -156,3 +156,34 @@ export function denyWaiting(
     accessToken,
   });
 }
+
+export interface LiveSessionRecording {
+  session_id: string;
+  status: "pending" | "recording" | "ready" | "failed";
+  playback_url: string | null;
+  duration_secs: number | null;
+  error: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export function getLiveSessionRecording(
+  origin: string,
+  accessToken: string,
+  id: string,
+): Promise<LiveSessionRecording> {
+  return apiRequest<LiveSessionRecording>(origin, `/v1/live-sessions/${id}/recording`, {
+    accessToken,
+  });
+}
+
+export function deleteLiveSessionRecording(
+  origin: string,
+  accessToken: string,
+  id: string,
+): Promise<void> {
+  return apiRequest<void>(origin, `/v1/live-sessions/${id}/recording`, {
+    method: "DELETE",
+    accessToken,
+  });
+}

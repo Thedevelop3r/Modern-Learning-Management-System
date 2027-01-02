@@ -24,6 +24,7 @@ import DrawOutlinedIcon from "@mui/icons-material/DrawOutlined";
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
 import CollabPanel from "@/components/live/CollabPanel";
+import RecordingDialog from "@/components/live/RecordingDialog";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
@@ -216,6 +217,7 @@ export default function LiveSessionsDialog({
   const [cohostsFor, setCohostsFor] = useState<LiveSession | null>(null);
   const [waitingFor, setWaitingFor] = useState<LiveSession | null>(null);
   const [collabFor, setCollabFor] = useState<LiveSession | null>(null);
+  const [recordingFor, setRecordingFor] = useState<LiveSession | null>(null);
 
   const sessionsQuery = useQuery({
     queryKey: ["live-sessions", sectionId, accessToken],
@@ -288,6 +290,11 @@ export default function LiveSessionsDialog({
           <Button size="small" startIcon={<DrawOutlinedIcon fontSize="small" />} onClick={() => setCollabFor(s)}>
             Collaborate
           </Button>
+          {s.recording_enabled ? (
+            <Button size="small" onClick={() => setRecordingFor(s)}>
+              Recording
+            </Button>
+          ) : null}
           {s.lobby_enabled ? (
             <Button
               size="small"
@@ -313,7 +320,12 @@ export default function LiveSessionsDialog({
 
   return (
     <>
-      <Dialog open={!cohostsFor && !waitingFor && !collabFor} onClose={onClose} fullWidth maxWidth="md">
+      <Dialog
+        open={!cohostsFor && !waitingFor && !collabFor && !recordingFor}
+        onClose={onClose}
+        fullWidth
+        maxWidth="md"
+      >
         <DialogTitle>{sectionLabel} — live sessions</DialogTitle>
         <DialogContent>
           <Stack spacing={2}>
@@ -409,6 +421,14 @@ export default function LiveSessionsDialog({
       {cohostsFor ? <CohostsDialog session={cohostsFor} onClose={() => setCohostsFor(null)} /> : null}
       {waitingFor ? <WaitingRoomDialog session={waitingFor} onClose={() => setWaitingFor(null)} /> : null}
       {collabFor ? <CollabDialog session={collabFor} onClose={() => setCollabFor(null)} /> : null}
+      {recordingFor ? (
+        <RecordingDialog
+          sessionId={recordingFor.id}
+          sessionTitle={recordingFor.title}
+          canDelete
+          onClose={() => setRecordingFor(null)}
+        />
+      ) : null}
     </>
   );
 }
