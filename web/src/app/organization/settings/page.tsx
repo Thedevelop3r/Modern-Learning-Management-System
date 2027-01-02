@@ -19,6 +19,7 @@ import DeleteOutlineOutlinedIcon from "@mui/icons-material/DeleteOutlineOutlined
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
 import OidcSettingsSection from "@/components/settings/OidcSettingsSection";
+import WebhooksSettingsSection from "@/components/settings/WebhooksSettingsSection";
 import StatusChip from "@/components/ui/StatusChip";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast/ToastContext";
@@ -423,6 +424,7 @@ export default function OrganizationSettingsPage() {
       <CustomDomainsSection />
       <MailDomainSection />
       <OidcSettingsSection />
+      <WebhooksSettingsSection />
     </Stack>
   );
 }
