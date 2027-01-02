@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Box from "@mui/material/Box";
 import Container from "@mui/material/Container";
@@ -25,6 +25,8 @@ import { safeNextPath } from "@/lib/auth/safeNext";
 import { useToast } from "@/lib/toast/ToastContext";
 import { myGuardianStudents } from "@/lib/api/guardian";
 import { clientApiOrigin, currentTenantSlug, setTenantSlug } from "@/lib/api/clientOrigin";
+import { getSetupStatus } from "@/lib/api/setup";
+import { isStandaloneMode } from "@/lib/tenant";
 import { useClientValue } from "@/lib/useClientValue";
 
 const highlights = [
@@ -56,17 +58,35 @@ function LandingPageContent() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
 
+  const standalone = isStandaloneMode();
   const submitting = status === "authenticating";
+
+  useEffect(() => {
+    if (!standalone) return;
+    let active = true;
+    getSetupStatus(clientApiOrigin())
+      .then((res) => {
+        if (active && res.mode === "standalone" && !res.initialized) {
+          router.replace("/setup");
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [standalone, router]);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
-    const slug = organisation.trim().toLowerCase();
-    if (!slug) {
-      setError("Enter your organisation's address.");
-      return;
+    if (!standalone) {
+      const slug = organisation.trim().toLowerCase();
+      if (!slug) {
+        setError("Enter your organisation's address.");
+        return;
+      }
+      setTenantSlug(slug);
     }
-    setTenantSlug(slug);
     const result = await login(loginValue, password);
     if (result.kind === "error") {
       setError(result.message);
@@ -216,17 +236,19 @@ function LandingPageContent() {
 
                 <Box component="form" onSubmit={handleSubmit}>
                   <Stack spacing={2.5}>
-                    <TextField
-                      label="Organisation address"
-                      placeholder="your-school"
-                      size="small"
-                      fullWidth
-                      autoComplete="organization"
-                      value={organisation}
-                      onChange={(e) => setOrganisation(e.target.value)}
-                      disabled={submitting}
-                      helperText="The address chosen when your organisation signed up"
-                    />
+                    {!standalone ? (
+                      <TextField
+                        label="Organisation address"
+                        placeholder="your-school"
+                        size="small"
+                        fullWidth
+                        autoComplete="organization"
+                        value={organisation}
+                        onChange={(e) => setOrganisation(e.target.value)}
+                        disabled={submitting}
+                        helperText="The address chosen when your organisation signed up"
+                      />
+                    ) : null}
                     <TextField
                       label="Email or username"
                       size="small"
@@ -257,7 +279,9 @@ function LandingPageContent() {
                       type="submit"
                       size="large"
                       fullWidth
-                      disabled={submitting || !organisation.trim() || !loginValue || !password}
+                      disabled={
+                        submitting || (!standalone && !organisation.trim()) || !loginValue || !password
+                      }
                       endIcon={submitting ? undefined : <ArrowForwardIcon />}
                       sx={{
                         background: "linear-gradient(135deg, #6366F1, #22D3EE)",
@@ -270,9 +294,11 @@ function LandingPageContent() {
                   </Stack>
                 </Box>
 
-                <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
-                  New to Modern LMS? <Link href="/signup">Create an organisation</Link>
-                </Typography>
+                {!standalone ? (
+                  <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
+                    New to Modern LMS? <Link href="/signup">Create an organisation</Link>
+                  </Typography>
+                ) : null}
 
                 <Typography variant="caption" color="text.secondary" sx={{ textAlign: "center" }}>
                   Signs in against the real backend —
@@ -287,7 +313,9 @@ function LandingPageContent() {
                 </Divider>
 
                 <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap justifyContent="center">
-                  {personaList.map((p) => {
+                  {personaList
+                    .filter((p) => !standalone || p.key !== "provisioner")
+                    .map((p) => {
                     const Icon = p.icon;
                     const href = p.key === "provisioner" ? "/platform-login" : p.nav[0].href;
                     return (

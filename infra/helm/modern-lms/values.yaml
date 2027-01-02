@@ -1,6 +1,8 @@
 global:
   imagePullSecrets: []
   environment: production
+  # "multi_tenant" (default, with platform-api & provisioner) or "standalone" (single self-hosted organisation)
+  deploymentMode: multi_tenant
   platformDomain: lms.example.com
 
 images:

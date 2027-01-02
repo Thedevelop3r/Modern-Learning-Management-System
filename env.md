@@ -36,6 +36,22 @@ only reads `live.*`; an unused variable is simply ignored.
 | `MLMS_REGION` | `eu-central` | Recorded against every tenant this deployment provisions. |
 | `MLMS_PLATFORM_DOMAIN` | `modernlms.localhost` | Apex domain tenant subdomains hang off of. |
 
+### Deployment & standalone mode (`MLMS_DEPLOYMENT__*`, `MLMS_STANDALONE__*`)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `MLMS_DEPLOYMENT__MODE` | `multi_tenant` | `multi_tenant` (managed via `platform-api` + `provisioner`) or `standalone` (single self-hosted organisation; resolves any `Host` directly to that organisation). |
+| `MLMS_STANDALONE__ORG_NAME` | unset | Organisation display name used by `migrator bootstrap-standalone` (defaults to `My Institution`). |
+| `MLMS_STANDALONE__ORG_SLUG` | unset | Optional slug for the standalone organisation (derived from `ORG_NAME` if unset). |
+| `MLMS_STANDALONE__ORG_KIND` | `school` | `school` \| `college` \| `university`. |
+| `MLMS_STANDALONE__COUNTRY_CODE` | `US` | Two-letter ISO 3166-1 country code. |
+| `MLMS_STANDALONE__TIMEZONE` | `UTC` | IANA timezone for the standalone organisation. |
+| `MLMS_STANDALONE__DEFAULT_LOCALE` | `en` | Default locale (`en`, `ar`, `ur`). |
+| `MLMS_STANDALONE__OWNER_NAME` | unset | Initial owner display name for headless bootstrap (defaults to `Administrator`). |
+| `MLMS_STANDALONE__OWNER_EMAIL` | unset | Initial owner email. When set alongside `OWNER_PASSWORD`, `migrator bootstrap-standalone` initializes the organisation automatically and locks `/setup`. |
+| `MLMS_STANDALONE__OWNER_PASSWORD` | unset | Initial owner password for headless bootstrap. |
+| `MLMS_STANDALONE__SETUP_TOKEN` | unset | Optional one-time token protecting `POST /v1/public/setup` in standalone mode. When unset and uninitialized, `lms-api` generates and logs a random token at startup. |
+
 ### HTTP (`MLMS_HTTP__*`)
 
 | Variable | Default | Purpose |

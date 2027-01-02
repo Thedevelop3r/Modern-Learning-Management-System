@@ -16,14 +16,17 @@
 
 use anyhow::{Context, bail};
 use mlms_config::Settings;
+use mlms_core::{TenantId, new_id};
 use mlms_db::{CONTROL_MIGRATOR, TENANT_MIGRATOR, TenantConnection};
 use mlms_secrets::SecretBox;
-use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 const SERVICE: &str = "migrator";
 const DEFAULT_CANARY: usize = 5;
 const DEFAULT_BATCH_SIZE: usize = 50;
+const TENANT_DB_PASSWORD_LEN: usize = 32;
 
 const USAGE: &str = "Applies control and tenant database migrations
 
@@ -35,21 +38,28 @@ Usage:
       --canary N      Oldest tenants migrated first; the rollout stops here
                       if any fail. 0 skips the gate (default 5).
       --batch-size N  Remaining tenants migrated in groups of this size, for
-                      progress logging (default 50).";
+                      progress logging (default 50).
+  migrator bootstrap-standalone
+      Migrates the control database and, if MLMS_STANDALONE__OWNER_EMAIL and
+      MLMS_STANDALONE__OWNER_PASSWORD are set, idempotently initializes the
+      standalone organisation and its owner account (or migrates the existing
+      standalone tenant database if already initialized).";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Control,
     Tenants { canary: usize, batch_size: usize },
+    BootstrapStandalone,
 }
 
-/// Parses `control` or `tenants [--canary N] [--batch-size N]` (also
-/// `--canary=N`). `Ok(None)` means help was asked for.
+/// Parses `control`, `tenants [--canary N] [--batch-size N]`, or
+/// `bootstrap-standalone`. `Ok(None)` means help was asked for.
 fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Option<Command>> {
     let mut args = args.into_iter();
     let command = match args.next().as_deref() {
         None | Some("-h" | "--help" | "help") => return Ok(None),
         Some("control") => Command::Control,
+        Some("bootstrap-standalone") => Command::BootstrapStandalone,
         Some("tenants") => Command::Tenants {
             canary: DEFAULT_CANARY,
             batch_size: DEFAULT_BATCH_SIZE,
@@ -136,6 +146,9 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Tenants { canary, batch_size } => {
             migrate_tenants(&control, &settings, canary, batch_size).await?
+        }
+        Command::BootstrapStandalone => {
+            bootstrap_standalone(&control, &settings).await?;
         }
     }
     Ok(())
@@ -245,9 +258,253 @@ async fn migrate_tenants(
     Ok(())
 }
 
+async fn bootstrap_standalone(control: &PgPool, settings: &Settings) -> anyhow::Result<()> {
+    CONTROL_MIGRATOR
+        .run(control)
+        .await
+        .context("migrating control database")?;
+    tracing::info!("control database migrated");
+
+    let existing: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM organizations")
+        .fetch_one(control)
+        .await?;
+    if existing > 0 {
+        tracing::info!("standalone organisation already exists; migrating tenant database");
+        migrate_tenants(control, settings, 0, DEFAULT_BATCH_SIZE).await?;
+        return Ok(());
+    }
+
+    let (Some(owner_email), Some(owner_password)) = (
+        settings
+            .standalone
+            .owner_email
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+        settings
+            .standalone
+            .owner_password
+            .as_deref()
+            .filter(|s| !s.is_empty()),
+    ) else {
+        tracing::info!(
+            "standalone mode: no organisation initialized yet and MLMS_STANDALONE__OWNER_EMAIL / \
+             MLMS_STANDALONE__OWNER_PASSWORD are not set; complete initial setup at /setup"
+        );
+        return Ok(());
+    };
+
+    let org_name = settings
+        .standalone
+        .org_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("My Institution");
+    let owner_name = settings
+        .standalone
+        .owner_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Administrator");
+    let slug = derive_slug(settings.standalone.org_slug.as_deref(), org_name);
+
+    let secrets =
+        SecretBox::from_hex(&settings.secrets.encryption_key).context("loading secrets key")?;
+    let tenant_id = TenantId::new();
+    let db_ident = format!("tenant_{}", tenant_id.as_uuid().simple());
+    let bucket = mlms_storage::tenant_bucket_name(&settings.object_storage.bucket_prefix, tenant_id);
+    let db_password = mlms_secrets::generate_password(TENANT_DB_PASSWORD_LEN);
+    let sealed_password = secrets.seal_str(&db_password);
+    let password_hash = mlms_auth::hash_password(owner_password)
+        .map_err(|err| anyhow::anyhow!("hashing owner password: {err}"))?;
+
+    let mut tx = control.begin().await?;
+    sqlx::query(
+        "INSERT INTO organizations \
+           (id, slug, name, kind, country_code, timezone, default_locale, status) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'active')",
+    )
+    .bind(tenant_id.as_uuid())
+    .bind(&slug)
+    .bind(org_name)
+    .bind(&settings.standalone.org_kind)
+    .bind(&settings.standalone.country_code)
+    .bind(&settings.standalone.timezone)
+    .bind(&settings.standalone.default_locale)
+    .execute(&mut *tx)
+    .await
+    .context("inserting standalone organisation")?;
+
+    sqlx::query(
+        "INSERT INTO tenant_resources \
+           (tenant_id, region, database_host, database_port, database_name, database_role, \
+            database_password_sealed, bucket) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(tenant_id.as_uuid())
+    .bind(&settings.region)
+    .bind(&settings.tenant_databases.host)
+    .bind(i32::from(settings.tenant_databases.port))
+    .bind(&db_ident)
+    .bind(&db_ident)
+    .bind(&sealed_password)
+    .bind(&bucket)
+    .execute(&mut *tx)
+    .await
+    .context("inserting standalone tenant resources")?;
+    tx.commit().await?;
+
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&settings.tenant_databases.admin_url)
+        .await
+        .context("connecting to Postgres admin database")?;
+    ensure_role(&admin, &db_ident, &db_password)
+        .await
+        .context("creating standalone tenant database role")?;
+    ensure_database(&admin, &db_ident, &db_ident)
+        .await
+        .context("creating standalone tenant database")?;
+    admin.close().await;
+
+    let tenant_pool = mlms_db::connect_tenant_lazy(
+        &TenantConnection {
+            host: &settings.tenant_databases.host,
+            port: settings.tenant_databases.port,
+            database: &db_ident,
+            role: &db_ident,
+            password: &db_password,
+        },
+        2,
+    );
+    let init_result: anyhow::Result<()> = async {
+        TENANT_MIGRATOR
+            .run(&tenant_pool)
+            .await
+            .context("migrating standalone tenant database")?;
+
+        let s3 = mlms_storage::client(&settings.object_storage);
+        if let Err(err) = mlms_storage::ensure_bucket(&s3, &bucket).await {
+            tracing::warn!(%bucket, error = %err, "ensuring standalone bucket failed; continuing");
+        }
+
+        let mut ttx = tenant_pool.begin().await?;
+        let user_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (id, email, display_name, password_hash) VALUES ($1, $2, $3, $4) \
+             ON CONFLICT ((lower(email))) DO UPDATE SET updated_at = users.updated_at \
+             RETURNING id",
+        )
+        .bind(new_id())
+        .bind(owner_email.to_ascii_lowercase())
+        .bind(owner_name)
+        .bind(&password_hash)
+        .fetch_one(&mut *ttx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO role_assignments (id, user_id, role, scope_type) \
+             VALUES ($1, $2, 'owner', 'organization') ON CONFLICT DO NOTHING",
+        )
+        .bind(new_id())
+        .bind(user_id)
+        .execute(&mut *ttx)
+        .await?;
+        ttx.commit().await?;
+        Ok(())
+    }
+    .await;
+    tenant_pool.close().await;
+    init_result?;
+
+    tracing::info!(%tenant_id, %slug, %owner_email, "standalone organisation initialized");
+    Ok(())
+}
+
+async fn ensure_role(admin: &PgPool, role: &str, password: &str) -> anyhow::Result<()> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)")
+            .bind(role)
+            .fetch_one(admin)
+            .await?;
+    let verb = if exists { "ALTER" } else { "CREATE" };
+    let sql = format!(
+        "{verb} ROLE {} WITH LOGIN PASSWORD {}",
+        quote_ident(role),
+        quote_literal(password)
+    );
+    sqlx::raw_sql(AssertSqlSafe(sql)).execute(admin).await?;
+    Ok(())
+}
+
+async fn ensure_database(admin: &PgPool, database: &str, owner: &str) -> anyhow::Result<()> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)")
+            .bind(database)
+            .fetch_one(admin)
+            .await?;
+    if !exists {
+        let sql = format!(
+            "CREATE DATABASE {} OWNER {}",
+            quote_ident(database),
+            quote_ident(owner)
+        );
+        sqlx::raw_sql(AssertSqlSafe(sql)).execute(admin).await?;
+    }
+    let sql = format!(
+        "REVOKE ALL ON DATABASE {} FROM PUBLIC",
+        quote_ident(database)
+    );
+    sqlx::raw_sql(AssertSqlSafe(sql)).execute(admin).await?;
+    Ok(())
+}
+
+fn quote_ident(ident: &str) -> String {
+    format!("\"{}\"", ident.replace('"', "\"\""))
+}
+
+fn quote_literal(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+fn derive_slug(explicit: Option<&str>, org_name: &str) -> String {
+    let source = explicit
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(org_name);
+    let mut slug = String::with_capacity(source.len());
+    let mut last_dash = true;
+    for ch in source.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && slug.len() < 48 {
+            slug.push('-');
+            last_dash = true;
+        }
+        if slug.len() >= 48 {
+            break;
+        }
+    }
+    let trimmed = slug.trim_matches('-');
+    if trimmed.is_empty() {
+        "main".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_bootstrap_standalone_command() {
+        assert_eq!(
+            parse_args(["bootstrap-standalone".to_owned()]).expect("parse"),
+            Some(Command::BootstrapStandalone)
+        );
+    }
 
     fn tenant() -> TenantDatabase {
         TenantDatabase {

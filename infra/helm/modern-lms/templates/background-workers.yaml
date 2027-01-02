@@ -1,9 +1,12 @@
 {{- $fullname := include "modern-lms.fullname" . -}}
 {{- $labels := include "modern-lms.labels" . -}}
+{{- $isStandalone := eq (.Values.global.deploymentMode | default "multi_tenant") "standalone" -}}
 {{- $bgServices := list
-  (dict "name" "provisioner" "cfg" .Values.services.provisioner)
   (dict "name" "workers" "cfg" .Values.services.workers)
 -}}
+{{- if not $isStandalone }}
+{{- $bgServices = append $bgServices (dict "name" "provisioner" "cfg" .Values.services.provisioner) }}
+{{- end }}
 {{- range $svc := $bgServices }}
 ---
 apiVersion: apps/v1
@@ -67,8 +70,11 @@ spec:
         - name: migrator
           image: "{{ .Values.images.repository }}-migrator:{{ .Values.images.tag }}"
           imagePullPolicy: {{ .Values.images.pullPolicy }}
+          {{- if $isStandalone }}
+          args: ["bootstrap-standalone"]
+          {{- end }}
           env:
-            {{- include "modern-lms.commonEnv" . | nindent 12 }}
+            {{- include "modern-lms.commonEnv" $ | nindent 12 }}
           envFrom:
             - secretRef:
                 name: {{ .Values.existingSecret }}

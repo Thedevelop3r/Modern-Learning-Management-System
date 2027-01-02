@@ -13,14 +13,28 @@
  * tracked, not silently papered over.
  */
 
+export type DeploymentMode = "multi_tenant" | "standalone";
+
+export const DEPLOYMENT_MODE: DeploymentMode =
+  process.env.NEXT_PUBLIC_DEPLOYMENT_MODE === "standalone" ? "standalone" : "multi_tenant";
+
+export function isStandaloneMode(): boolean {
+  return DEPLOYMENT_MODE === "standalone";
+}
+
 const DEFAULT_DEV_TENANT_HOST = "localhost:8080";
 const DEFAULT_SCHEME = "http";
 
 export function apiOriginForTenant(tenantSlug: string | null | undefined): string {
+  const standaloneUrl = process.env.NEXT_PUBLIC_API_URL;
+  if (isStandaloneMode() && standaloneUrl) {
+    return standaloneUrl.replace(/\/+$/, "");
+  }
+
   const scheme = process.env.NEXT_PUBLIC_API_SCHEME ?? DEFAULT_SCHEME;
   const template = process.env.NEXT_PUBLIC_API_HOST_TEMPLATE;
 
-  if (template && tenantSlug) {
+  if (!isStandaloneMode() && template && tenantSlug) {
     return `${scheme}://${template.replace("{tenant}", tenantSlug)}`;
   }
 
@@ -52,8 +66,13 @@ export function apiOriginForTenantInternal(tenantSlug: string | null | undefined
     return `${scheme}://${internalHost}`;
   }
 
+  const standaloneUrl = process.env.NEXT_PUBLIC_API_URL;
+  if (isStandaloneMode() && standaloneUrl) {
+    return standaloneUrl.replace(/\/+$/, "");
+  }
+
   const template = process.env.NEXT_PUBLIC_API_HOST_TEMPLATE;
-  if (template && tenantSlug) {
+  if (!isStandaloneMode() && template && tenantSlug) {
     return `${scheme}://${template.replace("{tenant}", tenantSlug)}`;
   }
 
@@ -72,7 +91,7 @@ const DEFAULT_PLATFORM_DOMAIN = "modernlms.localhost";
  * ignored and `Host` decides, exactly as before.
  */
 export function tenantForwardedHeaders(tenantSlug: string | null | undefined): Record<string, string> {
-  if (!tenantSlug) return {};
+  if (isStandaloneMode() || !tenantSlug) return {};
   const platformDomain = process.env.PLATFORM_DOMAIN ?? DEFAULT_PLATFORM_DOMAIN;
   return { "X-Forwarded-Host": `${tenantSlug}.${platformDomain}` };
 }
