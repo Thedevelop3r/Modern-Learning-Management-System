@@ -75,6 +75,51 @@ pub struct Settings {
     pub transcode: TranscodeSettings,
     pub fake_mail: FakeMailSettings,
     pub web: WebSettings,
+    pub deployment: DeploymentSettings,
+    pub standalone: StandaloneSettings,
+}
+
+/// How this deployment is operated: multi-tenant (managed via `platform-api`
+/// and `provisioner`) or standalone (a single self-hosted organisation that
+/// administers the entire instance).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeploymentMode {
+    #[default]
+    MultiTenant,
+    Standalone,
+}
+
+impl DeploymentMode {
+    pub fn is_standalone(self) -> bool {
+        matches!(self, DeploymentMode::Standalone)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeploymentSettings {
+    pub mode: DeploymentMode,
+}
+
+/// Optional settings used only when `deployment.mode = "standalone"`.
+/// Deliberately not `Debug` because it may hold `owner_password` and `setup_token`.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct StandaloneSettings {
+    pub org_name: Option<String>,
+    pub org_slug: Option<String>,
+    /// `school`, `college`, or `university`.
+    pub org_kind: String,
+    /// Two-letter ISO 3166-1 country code.
+    pub country_code: String,
+    pub timezone: String,
+    pub default_locale: String,
+    pub owner_email: Option<String>,
+    pub owner_name: Option<String>,
+    pub owner_password: Option<String>,
+    /// Optional one-time token required by the browser `/setup` wizard.
+    /// When unset in standalone mode and no organisation exists yet, `lms-api`
+    /// generates a random token at startup and logs it once.
+    pub setup_token: Option<String>,
 }
 
 /// The web app people use (`web/`), for links in emails.
@@ -613,6 +658,21 @@ impl Settings {
             },
             web: WebSettings {
                 base_url: "http://localhost:3000".to_owned(),
+            },
+            deployment: DeploymentSettings {
+                mode: DeploymentMode::MultiTenant,
+            },
+            standalone: StandaloneSettings {
+                org_name: None,
+                org_slug: None,
+                org_kind: "school".to_owned(),
+                country_code: "US".to_owned(),
+                timezone: "UTC".to_owned(),
+                default_locale: "en".to_owned(),
+                owner_email: None,
+                owner_name: None,
+                owner_password: None,
+                setup_token: None,
             },
         }
     }

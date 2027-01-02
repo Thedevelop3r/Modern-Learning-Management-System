@@ -1,11 +1,14 @@
 {{- $fullname := include "modern-lms.fullname" . -}}
 {{- $labels := include "modern-lms.labels" . -}}
+{{- $isStandalone := eq (.Values.global.deploymentMode | default "multi_tenant") "standalone" -}}
 {{- $httpServices := list
   (dict "name" "lms-api" "image" "lms-api" "cfg" .Values.services.lmsApi "health" "/healthz")
-  (dict "name" "platform-api" "image" "platform-api" "cfg" .Values.services.platformApi "health" "/healthz")
   (dict "name" "media-sfu" "image" "media-sfu" "cfg" .Values.services.mediaSfu "health" "/healthz")
   (dict "name" "web" "image" "web" "cfg" .Values.services.web "health" "/")
 -}}
+{{- if not $isStandalone }}
+{{- $httpServices = append $httpServices (dict "name" "platform-api" "image" "platform-api" "cfg" .Values.services.platformApi "health" "/healthz") }}
+{{- end }}
 {{- range $svc := $httpServices }}
 ---
 apiVersion: apps/v1
@@ -52,12 +55,19 @@ spec:
                 name: {{ $.Values.existingSecret }}
           {{- else }}
           env:
+            - name: NEXT_PUBLIC_DEPLOYMENT_MODE
+              value: {{ $.Values.global.deploymentMode | default "multi_tenant" | quote }}
             - name: NEXT_PUBLIC_API_SCHEME
               value: "https"
+            {{- if $isStandalone }}
+            - name: NEXT_PUBLIC_API_URL
+              value: "https://{{ $.Values.ingress.hosts.lmsApi }}"
+            {{- else }}
             - name: NEXT_PUBLIC_API_HOST_TEMPLATE
               value: "{tenant}.api.{{ $.Values.global.platformDomain }}"
             - name: NEXT_PUBLIC_PLATFORM_API_ORIGIN
               value: "https://platform.api.{{ $.Values.global.platformDomain }}"
+            {{- end }}
           {{- end }}
           livenessProbe:
             httpGet:

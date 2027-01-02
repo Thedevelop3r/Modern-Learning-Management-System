@@ -134,6 +134,27 @@ school called `greenfield`.
 Stop everything with `docker compose down`. Add `-v` to also delete the
 data.
 
+### Standalone self-hosting (single independent organisation)
+
+Want to self-host Modern LMS for **one institution** without `platform-api`,
+`provisioner`, or wildcard subdomains? Run the standalone Compose stack:
+
+```sh
+docker compose -f infra/docker/compose.standalone.yaml up -d --build
+```
+
+- **Browser wizard:** open http://localhost:3000 (it redirects to `/setup`),
+  enter the one-time setup token printed in `lms-api`'s startup logs (or set
+  `STANDALONE_SETUP_TOKEN`), and create your institution and Owner account.
+- **Automated / headless:** set `STANDALONE_ORG_NAME`,
+  `STANDALONE_OWNER_EMAIL`, and `STANDALONE_OWNER_PASSWORD` before starting so
+  `migrator bootstrap-standalone` initializes the instance automatically and
+  locks `/setup`.
+
+See the **[standalone self-hosting guide](docs-site/deployment-docs/standalone-self-hosting.md)**
+for Docker, Helm (`global.deploymentMode: standalone`), and environment
+variable details.
+
 > [!IMPORTANT]
 > This setup uses development passwords and secrets. It is for trying the
 > project and developing it, not for real use. A real deployment needs its

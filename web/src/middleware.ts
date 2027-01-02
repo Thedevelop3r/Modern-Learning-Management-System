@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { TENANT_COOKIE } from "@/lib/tenant";
+import { TENANT_COOKIE, isStandaloneMode } from "@/lib/tenant";
 import { APPLICANT_COOKIE, FAKE_MAIL_COOKIE, PLATFORM_REFRESH_COOKIE, REFRESH_COOKIE } from "@/lib/auth/cookies";
 
 const TENANT_PROTECTED_PREFIXES = ["/organization", "/students", "/staff", "/guardian", "/live"];
 const PLATFORM_PROTECTED_PREFIX = "/provisioner";
+const MULTI_TENANT_ONLY_PREFIXES = ["/provisioner", "/platform-login", "/signup", "/verify-email"];
 /** The development fake inbox: its own session, unrelated to any other. */
 const FAKE_MAIL_PROTECTED_PREFIX = "/fake-email";
 /** An admission-portal applicant's own pages (the rest of `/apply` is public). */
@@ -23,18 +24,26 @@ function matchesPrefix(pathname: string, prefix: string): boolean {
  * to its own login page rather than the tenant landing page — the two
  * domains never share a session.
  *
- * This only checks for the *presence* of the relevant refresh cookie — it
- * can't validate it without an extra backend round trip from the edge
- * runtime on every request, so an expired/revoked cookie still reaches
- * the page and fails whatever real data call that page makes. Full
- * validation is a planned follow-up, not a silent gap.
+ * In `standalone` mode (`NEXT_PUBLIC_DEPLOYMENT_MODE=standalone`), the
+ * platform/provisioner and public signup routes are disabled and redirect
+ * back to `/`.
  */
 export function middleware(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
   let response: NextResponse | undefined;
 
+  if (
+    isStandaloneMode() &&
+    MULTI_TENANT_ONLY_PREFIXES.some((prefix) => matchesPrefix(pathname, prefix))
+  ) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+
   const tenantParam = searchParams.get("tenant");
-  if (tenantParam) {
+  if (!isStandaloneMode() && tenantParam) {
     response = NextResponse.next();
     response.cookies.set(TENANT_COOKIE, tenantParam, { path: "/", sameSite: "lax" });
   }

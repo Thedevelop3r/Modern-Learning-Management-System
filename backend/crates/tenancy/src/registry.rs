@@ -75,6 +75,7 @@ pub struct TenantRegistry {
     platform_domain: String,
     secrets: SecretBox,
     max_connections_per_tenant: u32,
+    standalone: bool,
     active_records: ExpiringCache<String, Arc<TenantRecord>>,
     pools: ExpiringCache<TenantId, PgPool>,
 }
@@ -91,6 +92,7 @@ impl TenantRegistry {
             platform_domain: platform_domain.into(),
             secrets,
             max_connections_per_tenant: tenant_databases.max_connections_per_tenant,
+            standalone: false,
             active_records: ExpiringCache::time_to_live(ACTIVE_RECORD_TTL, MAX_CACHED_RECORDS),
             pools: ExpiringCache::time_to_idle(
                 Duration::from_secs(tenant_databases.pool_idle_secs),
@@ -99,11 +101,22 @@ impl TenantRegistry {
         }
     }
 
+    /// Enables standalone single-organisation mode, where any request host
+    /// resolves directly to the single provisioned organisation without
+    /// subdomain or custom-domain matching.
+    pub fn with_standalone(mut self, standalone: bool) -> Self {
+        self.standalone = standalone;
+        self
+    }
+
     /// Resolves a `Host` header value to a tenant.
     ///
     /// Only active tenants are cached, so an organisation that has just been
     /// provisioned becomes reachable immediately.
     pub async fn resolve_host(&self, host: &str) -> anyhow::Result<Option<Arc<TenantRecord>>> {
+        if self.standalone {
+            return self.resolve_standalone().await;
+        }
         let Some(tenant_host) = classify_host(host, &self.platform_domain) else {
             return Ok(None);
         };
@@ -139,6 +152,31 @@ impl TenantRegistry {
         }
         .context("looking up tenant")?;
 
+        self.cache_row(key, row)
+    }
+
+    async fn resolve_standalone(&self) -> anyhow::Result<Option<Arc<TenantRecord>>> {
+        const KEY: &str = "standalone";
+        if let Some(record) = self.active_records.get(&KEY.to_owned()) {
+            return Ok(Some(record));
+        }
+        let row: Option<OrganizationRow> = sqlx::query_as(
+            "SELECT id, slug, name, kind, default_locale, status \
+             FROM organizations WHERE status <> 'pending_verification' \
+             ORDER BY created_at ASC LIMIT 1",
+        )
+        .fetch_optional(&self.control)
+        .await
+        .context("looking up standalone organisation")?;
+
+        self.cache_row(KEY.to_owned(), row)
+    }
+
+    fn cache_row(
+        &self,
+        key: String,
+        row: Option<OrganizationRow>,
+    ) -> anyhow::Result<Option<Arc<TenantRecord>>> {
         let Some(row) = row else {
             return Ok(None);
         };

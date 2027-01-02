@@ -64,6 +64,7 @@ pub mod results_workflow;
 pub mod roles;
 pub mod rubrics;
 pub mod sessions;
+pub mod setup;
 pub mod staff;
 pub mod staff_attendance;
 pub mod staff_import;
@@ -88,7 +89,10 @@ use axum::Router;
 use axum::extract::FromRef;
 use axum::middleware;
 use mlms_auth::TokenKeys;
-use mlms_config::{DomainSettings, HttpSettings, LiveSettings, ObjectStorageSettings, Settings};
+use mlms_config::{
+    DeploymentMode, DomainSettings, HttpSettings, LiveSettings, ObjectStorageSettings, Settings,
+    TenantDatabaseSettings,
+};
 use mlms_live::RoomTokenKeys;
 use mlms_secrets::SecretBox;
 use mlms_storage::S3Client;
@@ -178,6 +182,12 @@ pub struct AppState {
     /// reachable at startup; the change still applies, just without that
     /// shortcut.
     pub events: Option<TenantEvents>,
+    /// Multi-tenant (default) vs standalone single-organisation deployment mode.
+    pub deployment_mode: DeploymentMode,
+    pub region: String,
+    pub tenant_databases: Arc<TenantDatabaseSettings>,
+    /// One-time token protecting `POST /v1/public/setup` in standalone mode.
+    pub setup_token: Option<String>,
 }
 
 /// `mailer`, delivering into development fake inboxes (when active) and
@@ -205,12 +215,15 @@ impl AppState {
             .context("configuring control database pool")?;
         let secrets =
             SecretBox::from_hex(&settings.secrets.encryption_key).context("loading secrets key")?;
-        let registry = Arc::new(TenantRegistry::new(
-            control.clone(),
-            settings.platform_domain.clone(),
-            secrets,
-            &settings.tenant_databases,
-        ));
+        let registry = Arc::new(
+            TenantRegistry::new(
+                control.clone(),
+                settings.platform_domain.clone(),
+                secrets,
+                &settings.tenant_databases,
+            )
+            .with_standalone(settings.deployment.mode.is_standalone()),
+        );
         let lms_mail = mlms_lmsmail::LmsMail::new(registry.clone(), &settings.platform_domain);
         let tokens = TokenKeys::new(
             settings.auth.jwt_secret.as_bytes(),
@@ -223,6 +236,27 @@ impl AppState {
             settings.live.room_token_secret.as_bytes(),
             Duration::from_secs(settings.live.room_token_ttl_secs),
         );
+        let setup_token = if settings.deployment.mode.is_standalone() {
+            match settings
+                .standalone
+                .setup_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(tok) => Some(tok.to_owned()),
+                None => {
+                    let generated = mlms_secrets::generate_password(24);
+                    tracing::info!(
+                        setup_token = %generated,
+                        "standalone mode: one-time setup token generated (used only if no organisation exists yet)"
+                    );
+                    Some(generated)
+                }
+            }
+        } else {
+            None
+        };
         Ok(Self {
             control,
             registry,
@@ -254,6 +288,10 @@ impl AppState {
             storage: mlms_storage::client(&settings.object_storage),
             object_storage: Arc::new(settings.object_storage.clone()),
             events: None,
+            deployment_mode: settings.deployment.mode,
+            region: settings.region.clone(),
+            tenant_databases: Arc::new(settings.tenant_databases.clone()),
+            setup_token,
         })
     }
 }
@@ -335,5 +373,8 @@ pub fn app(state: AppState, http: &HttpSettings) -> Router {
             state.clone(),
             tenant::resolve_tenant,
         ));
-    mlms_http_common::build_app(ApiDoc::openapi(), tenant_routes, state, http)
+    let routes = OpenApiRouter::new()
+        .merge(setup::routes())
+        .merge(tenant_routes);
+    mlms_http_common::build_app(ApiDoc::openapi(), routes, state, http)
 }

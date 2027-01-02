@@ -1,0 +1,206 @@
+# Self-hosted standalone stack for a single independent organisation.
+#
+# Runs Modern LMS without `platform-api`, `provisioner`, or `pgbouncer`:
+# the organisation administers the entire instance directly.
+#
+# Two ways to initialize:
+#   1. Browser wizard: just run `docker compose -f infra/docker/compose.standalone.yaml up -d --build`
+#      and open http://localhost:3000 — it will redirect to /setup. Check `lms-api` logs
+#      for the generated one-time setup token (or set STANDALONE_SETUP_TOKEN).
+#   2. Headless / automated: set STANDALONE_ORG_NAME, STANDALONE_OWNER_EMAIL, and
+#      STANDALONE_OWNER_PASSWORD in your environment before starting; `migrator` will
+#      initialize the organisation and owner account automatically and lock /setup.
+
+name: modern-lms-standalone
+
+x-backend-env: &backend-env
+  MLMS_ENVIRONMENT: ${MLMS_ENVIRONMENT:-local}
+  MLMS_DEPLOYMENT__MODE: standalone
+  MLMS_PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-modernlms.localhost}
+  MLMS_CONTROL_DATABASE__URL: postgres://${POSTGRES_USER:-mlms}:${POSTGRES_PASSWORD:-mlms}@postgres:5432/${POSTGRES_DB:-mlms_control}
+  MLMS_TENANT_DATABASES__HOST: postgres
+  MLMS_TENANT_DATABASES__ADMIN_URL: postgres://${POSTGRES_USER:-mlms}:${POSTGRES_PASSWORD:-mlms}@postgres:5432/postgres
+  MLMS_OBJECT_STORAGE__ENDPOINT: http://rustfs:9000
+  MLMS_OBJECT_STORAGE__ACCESS_KEY_ID: ${RUSTFS_ACCESS_KEY:-mlms}
+  MLMS_OBJECT_STORAGE__SECRET_ACCESS_KEY: ${RUSTFS_SECRET_KEY:-mlms-dev-secret}
+  MLMS_MAIL__SMTP_URL: ${SMTP_URL:-smtp://mailpit:1025}
+  MLMS_REDIS__URL: redis://valkey:6379
+  MLMS_STANDALONE__ORG_NAME: ${STANDALONE_ORG_NAME:-}
+  MLMS_STANDALONE__ORG_SLUG: ${STANDALONE_ORG_SLUG:-}
+  MLMS_STANDALONE__ORG_KIND: ${STANDALONE_ORG_KIND:-school}
+  MLMS_STANDALONE__COUNTRY_CODE: ${STANDALONE_COUNTRY_CODE:-US}
+  MLMS_STANDALONE__TIMEZONE: ${STANDALONE_TIMEZONE:-UTC}
+  MLMS_STANDALONE__DEFAULT_LOCALE: ${STANDALONE_DEFAULT_LOCALE:-en}
+  MLMS_STANDALONE__OWNER_EMAIL: ${STANDALONE_OWNER_EMAIL:-}
+  MLMS_STANDALONE__OWNER_NAME: ${STANDALONE_OWNER_NAME:-Administrator}
+  MLMS_STANDALONE__OWNER_PASSWORD: ${STANDALONE_OWNER_PASSWORD:-}
+  MLMS_STANDALONE__SETUP_TOKEN: ${STANDALONE_SETUP_TOKEN:-}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mlms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mlms}
+      POSTGRES_DB: ${POSTGRES_DB:-mlms_control}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mlms} -d ${POSTGRES_DB:-mlms_control}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    restart: unless-stopped
+    environment:
+      RUSTFS_VOLUMES: /data/rustfs0
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-mlms}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-mlms-dev-secret}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - rustfs-data:/data/rustfs0
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9000/health >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  migrator:
+    build:
+      context: ../..
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        BIN: migrator
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+    environment: *backend-env
+    command: ["bootstrap-standalone"]
+    restart: "no"
+
+  lms-api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        BIN: lms-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    environment:
+      <<: *backend-env
+      MLMS_HTTP__PERMISSIVE_CORS: ${PERMISSIVE_CORS:-true}
+      MLMS_HTTP__TRUST_FORWARDED_HOST: "true"
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "/healthcheck", "http", "127.0.0.1:8080", "/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  workers:
+    build:
+      context: ../..
+      dockerfile: infra/docker/backend.Dockerfile
+      target: workers
+      args:
+        BIN: workers
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    environment:
+      <<: *backend-env
+      MLMS_TRANSCODE__FFMPEG_PATH: /usr/bin/ffmpeg
+    healthcheck:
+      test: ["CMD", "/healthcheck", "proc"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  media-sfu:
+    build:
+      context: ../..
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        BIN: media-sfu
+    restart: unless-stopped
+    environment:
+      <<: *backend-env
+      MLMS_HTTP__PORT: "8082"
+    ports:
+      - "8082:8082"
+    healthcheck:
+      test: ["CMD", "/healthcheck", "http", "127.0.0.1:8082", "/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/web.Dockerfile
+      args:
+        NEXT_PUBLIC_DEPLOYMENT_MODE: standalone
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8080}
+    restart: unless-stopped
+    depends_on:
+      lms-api:
+        condition: service_healthy
+    environment:
+      NEXT_PUBLIC_DEPLOYMENT_MODE: standalone
+      NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8080}
+      TENANT_API_INTERNAL_HOST: lms-api:8080
+    ports:
+      - "3000:3000"
+
+volumes:
+  postgres-data:
+  valkey-data:
+  rustfs-data:

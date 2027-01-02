@@ -9,9 +9,12 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+mlms-auth.workspace = true
 mlms-config.workspace = true
+mlms-core.workspace = true
 mlms-db.workspace = true
 mlms-secrets.workspace = true
+mlms-storage.workspace = true
 mlms-telemetry.workspace = true
 sqlx.workspace = true
 tokio.workspace = true

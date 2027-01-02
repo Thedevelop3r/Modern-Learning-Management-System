@@ -16,6 +16,8 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- define "modern-lms.commonEnv" -}}
 - name: MLMS_ENVIRONMENT
   value: {{ .Values.global.environment | quote }}
+- name: MLMS_DEPLOYMENT__MODE
+  value: {{ .Values.global.deploymentMode | default "multi_tenant" | quote }}
 - name: MLMS_PLATFORM_DOMAIN
   value: {{ .Values.global.platformDomain | quote }}
 - name: MLMS_TENANT_DATABASES__HOST
