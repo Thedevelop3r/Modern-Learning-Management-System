@@ -46,6 +46,7 @@ pub mod live_sessions;
 pub mod live_whiteboard;
 pub mod mail;
 pub mod mail_domains;
+pub mod interoperability;
 pub mod mail_sender;
 pub mod meetings;
 pub mod notes;
@@ -374,6 +375,7 @@ pub fn app(state: AppState, http: &HttpSettings) -> Router {
         .merge(oidc::routes())
         .merge(system::routes())
         .merge(messaging_channels::routes())
+        .merge(interoperability::routes())
         .merge(usage::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
