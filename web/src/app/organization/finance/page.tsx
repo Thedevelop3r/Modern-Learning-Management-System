@@ -18,6 +18,7 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
 import GlassCard from "@/components/ui/GlassCard";
 import FeeRemindersSection from "@/components/finance/FeeRemindersSection";
+import PaymentGatewaysSection from "@/components/finance/PaymentGatewaysSection";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
 import StatusChip from "@/components/ui/StatusChip";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -513,14 +514,15 @@ export default function OrganizationFinancePage() {
           Finance
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          Fee structures, invoices and who&apos;s behind on payment. Marking an invoice paid is a
-          manual record (cash, bank transfer) — there&apos;s no payment gateway behind this yet.
+          Fee structures, invoices, defaulters, online payment gateways, and manual bank-transfer
+          receipt approvals.
         </Typography>
       </Stack>
 
       <FeeStructuresSection />
       <InvoicesSection />
       <DefaultersSection />
+      <PaymentGatewaysSection />
       <FeeRemindersSection />
     </Stack>
   );
