@@ -73,3 +73,24 @@ export function createCourseScorm(
     body,
   });
 }
+
+export interface LtiLaunchPayload {
+  oidc_login_url: string;
+  target_link_uri: string;
+  client_id: string;
+  lti_deployment_id: string;
+  login_hint: string;
+  lti_message_hint: string;
+}
+
+export function launchLtiTool(
+  origin: string,
+  accessToken: string,
+  toolId: string,
+): Promise<LtiLaunchPayload> {
+  return apiRequest<LtiLaunchPayload>(origin, `/v1/lti/tools/${toolId}/launch`, {
+    method: "POST",
+    accessToken,
+  });
+}
+
