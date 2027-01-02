@@ -21,16 +21,56 @@ bucket. Everything is free, with no plans, billing or usage limits.
 
 | Area | What you get |
 |---|---|
-| **Organisations** | Self-service signup, isolated workspace per organisation, campuses, departments, programs, custom domains, roles and permissions |
-| **People** | Staff and student accounts generated from your own username and email formats, CSV import, guardians, two-factor sign-in |
-| **Admissions** | Public admission portal with custom form questions, applicant accounts, entrance tests, merit lists and automatic emails |
-| **Academics** | Courses, sections, timetables, enrolment with approvals, promotion between years, configurable grading scales |
-| **Teaching** | Course content, video with adaptive streaming, assignments, quizzes, exams, gradebook with rubrics |
-| **Live classes** | Built-in video classes and meetings: screen share, whiteboard with maths and code, polls, breakout rooms, waiting room, co-hosts, and a shared code editor that runs C, C++, Python and Java |
-| **Day to day** | Attendance (including QR check-in), leave requests, timetabled reminders, notifications |
-| **Communication** | Group and one-to-one chat with moderation, announcements, and a built-in mailbox for every member |
-| **Records** | Report cards, transcripts, certificates and ID cards, fee invoices, analytics and at-risk flags |
-| **Portals** | Separate views for administrators, teachers, students and guardians, plus a console for the people running the platform |
+| **Organisations** | Standalone self-hosting or multi-tenant signup, isolated database & storage per organisation, campuses, departments, programs, custom domains, custom roles & permissions |
+| **People & Security** | Staff & student accounts from custom username/email templates, CSV import, guardians, OIDC Single Sign-On (Google, Microsoft Entra ID, Keycloak, Okta), TOTP two-factor sign-in, audit log viewer |
+| **Admissions** | Public admission portal with custom form questions, applicant accounts, entrance tests, merit lists, and automated status emails |
+| **Academics** | Courses, sections, timetables, enrolment approvals, promotion rules, bulk academic year rollover wizard, configurable grading scales, SCORM & LTI 1.3 interoperability |
+| **Teaching** | Course content, adaptive HLS video streaming, assignments, quizzes, exams, gradebook with rubrics, and results approval workflow |
+| **Live classes** | Built-in WebRTC video classes and meetings: screen share, whiteboard with maths and code, polls, breakout rooms, waiting room, co-hosts, shared IDE (C, C++, Python, Java), and automated HLS recording & replay |
+| **Finance & Library** | Fee structures, invoices, defaulter tracking, online payment gateways (Stripe, PayFast, JazzCash, EasyPaisa) & bank-transfer receipt approval, automated fee reminders, library catalogue with ISBN lookup and overdue fine invoicing |
+| **Communication** | Group and 1:1 chat with moderation, announcements, built-in mailbox for every member, email/push notifications, plus Twilio SMS and Meta WhatsApp Cloud API channels |
+| **Operations & Records** | System health & SMTP test panel, organisation JSON data export & retention policies, outgoing webhooks, report cards, transcripts, certificates, ID cards, analytics, and at-risk student flags |
+| **Portals** | Dedicated workspaces for administrators, teachers/staff, students, and guardians, plus an optional platform console for multi-tenant operators |
+
+### Organisation Admin Features
+
+- **Institutional structure & rollover:** Manage campuses, departments, programs, academic years, terms, course offerings, sections, timetables, custom fields, and run the **Academic Year Rollover Wizard** to clone offerings, sections, and timetables into a new year.
+- **Standalone onboarding & self-hosting:** Run as a single independent institution (`MLMS_DEPLOYMENT__MODE=standalone`) with a guided `/setup` wizard and dismissible **Quick-Start Onboarding Checklist**—or operate multi-tenant with `platform-api` and `provisioner`.
+- **Admissions & people:** Publish a branded public admission portal with custom questions, entrance tests, and merit lists; manage students, staff, and guardians with bulk CSV import and configurable ID/username/email templates.
+- **Security, SSO & access control:** Manage custom roles and granular permission sets, configure **OIDC SSO** identity providers, enforce/manage **Two-Factor Authentication (TOTP)**, and inspect or export the **Audit Log** to CSV.
+- **Finance & fee collection:** Define fee structures, generate bulk invoices, track defaulters, configure **automated fee reminders**, and enable online **payment gateways** (Stripe, PayFast, JazzCash, EasyPaisa) or **manual bank-transfer receipt approval**.
+- **Library management:** Catalogue physical books and digital resources, auto-fill book metadata via **ISBN lookup**, issue/return loans, and automatically generate finance invoices for overdue book returns.
+- **Integrations & communications:** Configure custom domains, sending mail domains, **Twilio SMS** and **Meta WhatsApp Cloud API** channels, **LTI 1.3** external tools, and **outgoing webhooks** with signed deliveries and retry controls.
+- **System operations & compliance:** Monitor database, storage, and event-bus status from **System Health**, send **SMTP test emails**, configure data **retention policies**, and download a full **organisation JSON snapshot export**.
+- **Analytics & credentials:** Track institutional analytics, at-risk student indicators, leave requests, staff attendance, transcripts, report cards, certificates, and printable student/staff ID cards.
+
+### Staff & Teacher Features
+
+- **Course authoring & content:** Organize courses into modules and lessons with rich files, adaptive HLS video transcoding, **SCORM** packages, and **LTI 1.3** external tool launches.
+- **Assessments & grading:** Create assignments with rubrics, quizzes, and formal exams; grade submissions in the gradebook, submit grades through the results workflow, and review grade-change requests.
+- **Live classroom hosting:** Start and moderate live classes with co-hosts, waiting room lobby controls, screen sharing, collaborative whiteboard (with math and code blocks), live polls, breakout rooms, shared code IDE, and **recording playback/management**.
+- **Attendance & scheduling:** Take daily/session attendance, run **QR code check-in**, view teaching timetables, log staff attendance, and submit or review leave requests.
+- **Communication:** Post section announcements, message students and colleagues in moderated 1:1 and group chats, and use the built-in organisation mailbox.
+
+### Student Features
+
+- **Unified learning workspace:** View upcoming classes, personal calendar, enrolled courses, course materials, adaptive video lessons, and SCORM/LTI content.
+- **Assignments, quizzes & exams:** Submit coursework, take timed quizzes and exams, view rubric feedback, and track grades, GPA, report cards, and earned certificates.
+- **Live classes & recordings:** Join scheduled live classes from the browser, participate in polls, whiteboard, breakout rooms, and shared IDE sessions, and replay recorded sessions on demand.
+- **Attendance, finance & library:** Check in via QR code, monitor attendance records, submit leave requests, view fee invoices and submit online or bank-transfer receipts, and track borrowed library books.
+- **Communication:** Receive in-app, push, email, SMS, and WhatsApp notifications, read announcements, participate in class chats, and use the built-in student mailbox.
+
+### Guardian Features
+
+- **Linked student overview:** Monitor one or more linked students from a dedicated guardian portal.
+- **Academic & attendance visibility:** Review attendance records, absence alerts, grades, transcripts, and report cards.
+- **Fees & communication:** View student fee invoices, initiate online payments or submit bank-transfer receipts, and receive school announcements and reminders.
+
+### Deployment Modes
+
+- **Standalone Mode (`MLMS_DEPLOYMENT__MODE=standalone`):** Deploy for a single independent school, college, or university with one database, one bucket, no `provisioner` or `platform-api`, and a one-time `/setup` initialization flow.
+- **Multi-Tenant Mode (`MLMS_DEPLOYMENT__MODE=multi_tenant`):** Host multiple isolated organisations under one deployment with self-service signup, automated database/bucket provisioning via `provisioner`, and a central `platform-api` console.
+
 
 ## Screenshots
 
