@@ -117,3 +117,28 @@ export function listDefaulters(
 export function myInvoices(origin: string, accessToken: string): Promise<Invoice[]> {
   return apiRequest<Invoice[]>(origin, "/v1/me/invoices", { accessToken });
 }
+
+export interface FeeReminderSettings {
+  enabled: boolean;
+  days_before_due: number[];
+  remind_overdue_every_days: number;
+}
+
+export function getFeeReminderSettings(
+  origin: string,
+  accessToken: string,
+): Promise<FeeReminderSettings> {
+  return apiRequest<FeeReminderSettings>(origin, "/v1/finance/reminder-settings", { accessToken });
+}
+
+export function updateFeeReminderSettings(
+  origin: string,
+  accessToken: string,
+  body: FeeReminderSettings,
+): Promise<FeeReminderSettings> {
+  return apiRequest<FeeReminderSettings>(origin, "/v1/finance/reminder-settings", {
+    method: "PUT",
+    accessToken,
+    body,
+  });
+}
