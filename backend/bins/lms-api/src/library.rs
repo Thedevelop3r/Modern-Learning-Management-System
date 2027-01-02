@@ -32,6 +32,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(return_loan))
         .routes(routes!(list_loans))
         .routes(routes!(my_loans))
+        .routes(routes!(get_fine_settings, update_fine_settings))
+        .routes(routes!(lookup_isbn))
 }
 
 fn require_manage(access: &Access) -> Result<(), ApiError> {
@@ -506,6 +508,72 @@ async fn return_loan(access: Access, Path(id): Path<Uuid>) -> Result<Json<Loan>,
     .bind(item_id)
     .execute(&mut *tx)
     .await?;
+
+    // Auto-generate an overdue fine invoice when enabled and overdue beyond grace days.
+    let overdue_info: Option<(Uuid, String, i32)> = sqlx::query_as(
+        "SELECT l.student_user_id, i.title, GREATEST(0, (CURRENT_DATE - l.due_at))::int \
+         FROM library_loans l \
+         JOIN library_items i ON i.id = l.item_id \
+         WHERE l.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if let Some((student_user_id, item_title, overdue_days)) = overdue_info
+        && overdue_days > 0
+    {
+        let settings: Option<(i32, i32, bool)> = sqlx::query_as(
+            "SELECT daily_fine_cents, grace_days, auto_invoice_on_return \
+             FROM library_fine_settings WHERE singleton = true",
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some((daily_fine_cents, grace_days, true)) = settings {
+            let billable_days = overdue_days - grace_days;
+            if billable_days > 0 && daily_fine_cents > 0 {
+                let term_id: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT t.id FROM terms t \
+                     JOIN academic_years ay ON ay.id = t.academic_year_id \
+                     ORDER BY ay.is_current DESC, t.starts_on DESC \
+                     LIMIT 1",
+                )
+                .fetch_optional(&mut *tx)
+                .await?;
+                let is_student: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM students WHERE user_id = $1)",
+                )
+                .bind(student_user_id)
+                .fetch_one(&mut *tx)
+                .await?;
+
+                if let (Some(term_id), true) = (term_id, is_student) {
+                    let amount = f64::from(billable_days) * f64::from(daily_fine_cents) / 100.0;
+                    let description: String = format!(
+                        "Library overdue fine: {item_title} ({billable_days} day(s))"
+                    )
+                    .chars()
+                    .take(200)
+                    .collect();
+                    sqlx::query(
+                        "INSERT INTO invoices \
+                            (id, student_user_id, term_id, description, amount, due_on, status, created_by) \
+                         VALUES ($1, $2, $3, $4, $5::numeric(12, 2), CURRENT_DATE + 14, 'pending', $6)",
+                    )
+                    .bind(new_id())
+                    .bind(student_user_id)
+                    .bind(term_id)
+                    .bind(&description)
+                    .bind(amount)
+                    .bind(access.user_id())
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+        }
+    }
+
     let loan: Loan = sqlx::query_as(loan_select!("WHERE l.id = $1"))
         .bind(id)
         .fetch_one(&mut *tx)
@@ -600,6 +668,159 @@ async fn my_loans(access: Access) -> Result<Json<Vec<Loan>>, ApiError> {
         .fetch_all(&mut *conn)
         .await?,
     ))
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+pub struct LibraryFineSettings {
+    pub daily_fine_cents: i32,
+    pub grace_days: i32,
+    pub auto_invoice_on_return: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct IsbnLookupResult {
+    pub isbn: String,
+    pub title: String,
+    pub author: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/library/fine-settings",
+    tag = "library",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Overdue fine configuration", body = LibraryFineSettings),
+        (status = 403, description = "Missing library.manage", body = ProblemDetails)
+    )
+)]
+async fn get_fine_settings(access: Access) -> Result<Json<LibraryFineSettings>, ApiError> {
+    require_manage(&access)?;
+    let row: LibraryFineSettings = sqlx::query_as(
+        "SELECT daily_fine_cents, grace_days, auto_invoice_on_return \
+         FROM library_fine_settings WHERE singleton = true",
+    )
+    .fetch_one(access.db())
+    .await?;
+    Ok(Json(row))
+}
+
+#[utoipa::path(
+    put,
+    path = "/v1/library/fine-settings",
+    tag = "library",
+    security(("bearer" = [])),
+    request_body = LibraryFineSettings,
+    responses(
+        (status = 200, description = "Overdue fine configuration updated", body = LibraryFineSettings),
+        (status = 403, description = "Missing library.manage", body = ProblemDetails),
+        (status = 422, description = "Invalid fine parameters", body = ProblemDetails)
+    )
+)]
+async fn update_fine_settings(
+    access: Access,
+    Json(body): Json<LibraryFineSettings>,
+) -> Result<Json<LibraryFineSettings>, ApiError> {
+    require_manage(&access)?;
+    if !(0..=1_000_000).contains(&body.daily_fine_cents) {
+        return Err(ApiError::Unprocessable(
+            "daily_fine_cents must be between 0 and 1000000".into(),
+        ));
+    }
+    if !(0..=60).contains(&body.grace_days) {
+        return Err(ApiError::Unprocessable(
+            "grace_days must be between 0 and 60".into(),
+        ));
+    }
+    let row: LibraryFineSettings = sqlx::query_as(
+        "INSERT INTO library_fine_settings (singleton, daily_fine_cents, grace_days, auto_invoice_on_return, updated_at) \
+         VALUES (true, $1, $2, $3, now()) \
+         ON CONFLICT (singleton) DO UPDATE SET \
+            daily_fine_cents = EXCLUDED.daily_fine_cents, \
+            grace_days = EXCLUDED.grace_days, \
+            auto_invoice_on_return = EXCLUDED.auto_invoice_on_return, \
+            updated_at = now() \
+         RETURNING daily_fine_cents, grace_days, auto_invoice_on_return",
+    )
+    .bind(body.daily_fine_cents)
+    .bind(body.grace_days)
+    .bind(body.auto_invoice_on_return)
+    .fetch_one(access.db())
+    .await?;
+    Ok(Json(row))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/library/isbn/{isbn}",
+    tag = "library",
+    security(("bearer" = [])),
+    params(("isbn" = String, Path, description = "ISBN-10 or ISBN-13")),
+    responses(
+        (status = 200, description = "Book metadata from OpenLibrary", body = IsbnLookupResult),
+        (status = 403, description = "Missing library.manage", body = ProblemDetails),
+        (status = 404, description = "ISBN not found", body = ProblemDetails),
+        (status = 422, description = "Invalid ISBN format", body = ProblemDetails)
+    )
+)]
+async fn lookup_isbn(
+    access: Access,
+    Path(isbn): Path<String>,
+) -> Result<Json<IsbnLookupResult>, ApiError> {
+    require_manage(&access)?;
+    let clean: String = isbn
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == 'X' || *c == 'x')
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if clean.len() != 10 && clean.len() != 13 {
+        return Err(ApiError::Unprocessable(
+            "ISBN must contain 10 or 13 digits".into(),
+        ));
+    }
+
+    let key = format!("ISBN:{clean}");
+    let url = format!(
+        "https://openlibrary.org/api/books?bibkeys={key}&format=json&jscmd=data"
+    );
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+        .map_err(anyhow::Error::from)?;
+    let resp = http
+        .get(&url)
+        .send()
+        .await
+        .map_err(|err| ApiError::Unprocessable(format!("ISBN lookup service unreachable: {err}")))?;
+    if !resp.status().is_success() {
+        return Err(ApiError::NotFound("Book metadata not found for ISBN".into()));
+    }
+    let payload: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|err| ApiError::Unprocessable(format!("Invalid ISBN lookup response: {err}")))?;
+    let Some(entry) = payload.get(&key) else {
+        return Err(ApiError::NotFound("Book metadata not found for ISBN".into()));
+    };
+    let Some(title) = entry.get("title").and_then(|v| v.as_str()) else {
+        return Err(ApiError::NotFound("Book metadata missing title".into()));
+    };
+    let author = entry
+        .get("authors")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|a| a.get("name").and_then(|n| n.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .filter(|s| !s.is_empty());
+
+    Ok(Json(IsbnLookupResult {
+        isbn: clean,
+        title: title.to_owned(),
+        author,
+    }))
 }
 
 #[cfg(test)]

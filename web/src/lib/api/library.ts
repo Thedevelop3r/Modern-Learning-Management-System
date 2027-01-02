@@ -114,3 +114,45 @@ export async function listLoansPage(
 export function myLoans(origin: string, accessToken: string): Promise<Loan[]> {
   return apiRequest<Loan[]>(origin, "/v1/me/library/loans", { accessToken });
 }
+
+export interface LibraryFineSettings {
+  daily_fine_cents: number;
+  grace_days: number;
+  auto_invoice_on_return: boolean;
+}
+
+export interface IsbnLookupResult {
+  isbn: string;
+  title: string;
+  author: string | null;
+}
+
+export function getLibraryFineSettings(
+  origin: string,
+  accessToken: string,
+): Promise<LibraryFineSettings> {
+  return apiRequest<LibraryFineSettings>(origin, "/v1/library/fine-settings", { accessToken });
+}
+
+export function updateLibraryFineSettings(
+  origin: string,
+  accessToken: string,
+  body: LibraryFineSettings,
+): Promise<LibraryFineSettings> {
+  return apiRequest<LibraryFineSettings>(origin, "/v1/library/fine-settings", {
+    method: "PUT",
+    accessToken,
+    body,
+  });
+}
+
+export function lookupIsbn(
+  origin: string,
+  accessToken: string,
+  isbn: string,
+): Promise<IsbnLookupResult> {
+  return apiRequest<IsbnLookupResult>(origin, `/v1/library/isbn/${encodeURIComponent(isbn)}`, {
+    accessToken,
+  });
+}
+
