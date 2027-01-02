@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import Stack from "@mui/material/Stack";
@@ -7,6 +8,7 @@ import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
 import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
+import RecordingDialog from "@/components/live/RecordingDialog";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { clientApiOrigin } from "@/lib/api/clientOrigin";
 import { myLiveSessions } from "@/lib/api/liveSessions";
@@ -15,6 +17,7 @@ import type { LiveSessionWithSection } from "@/lib/api/types";
 export default function StudentLiveSessionsPage() {
   const { accessToken } = useAuth();
   const router = useRouter();
+  const [recordingFor, setRecordingFor] = useState<LiveSessionWithSection | null>(null);
 
   const sessionsQuery = useQuery({
     queryKey: ["my-live-sessions", accessToken],
@@ -36,9 +39,16 @@ export default function StudentLiveSessionsPage() {
       header: "",
       align: "right",
       render: (s) => (
-        <Button size="small" variant="contained" onClick={() => router.push(`/live/${s.id}`)}>
-          Join
-        </Button>
+        <Stack direction="row" spacing={1} justifyContent="flex-end">
+          {s.recording_enabled ? (
+            <Button size="small" variant="outlined" onClick={() => setRecordingFor(s)}>
+              Recording
+            </Button>
+          ) : null}
+          <Button size="small" variant="contained" onClick={() => router.push(`/live/${s.id}`)}>
+            Join
+          </Button>
+        </Stack>
       ),
     },
   ];
@@ -66,6 +76,14 @@ export default function StudentLiveSessionsPage() {
           emptyMessage="No upcoming live sessions."
         />
       </GlassCard>
+
+      {recordingFor ? (
+        <RecordingDialog
+          sessionId={recordingFor.id}
+          sessionTitle={recordingFor.title}
+          onClose={() => setRecordingFor(null)}
+        />
+      ) : null}
     </Stack>
   );
 }
