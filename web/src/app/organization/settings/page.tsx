@@ -20,6 +20,7 @@ import GlassCard from "@/components/ui/GlassCard";
 import DataTable, { type DataTableColumn } from "@/components/ui/DataTable";
 import OidcSettingsSection from "@/components/settings/OidcSettingsSection";
 import RolesSettingsSection from "@/components/settings/RolesSettingsSection";
+import SystemHealthSection from "@/components/settings/SystemHealthSection";
 import TwoFactorSettingsSection from "@/components/settings/TwoFactorSettingsSection";
 import WebhooksSettingsSection from "@/components/settings/WebhooksSettingsSection";
 import StatusChip from "@/components/ui/StatusChip";
@@ -423,6 +424,7 @@ export default function OrganizationSettingsPage() {
         </Typography>
       </Stack>
 
+      <SystemHealthSection />
       <CustomDomainsSection />
       <MailDomainSection />
       <TwoFactorSettingsSection />

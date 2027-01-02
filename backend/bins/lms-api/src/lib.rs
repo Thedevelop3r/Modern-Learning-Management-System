@@ -72,6 +72,7 @@ pub mod storage;
 pub mod structure;
 pub mod student_import;
 pub mod students;
+pub mod system;
 pub mod templates;
 pub mod tenant;
 pub mod throttle;
@@ -368,6 +369,7 @@ pub fn app(state: AppState, http: &HttpSettings) -> Router {
         .merge(avatars::routes())
         .merge(webhooks::routes())
         .merge(oidc::routes())
+        .merge(system::routes())
         .merge(usage::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
